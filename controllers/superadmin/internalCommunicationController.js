@@ -189,6 +189,14 @@ exports.getConversations = async (req, res) => {
             );
 
             if (allowed) {
+                const unreadCount = await Message.countDocuments({
+                    conversation: conversation._id,
+                    sender: { $ne: user._id },
+                    isDeleted: { $ne: true },
+                    "readBy.user": { $ne: user._id },
+                });
+
+                conversation._doc.unreadCount = unreadCount;
                 allowedConversations.push(conversation);
             }
         }
@@ -645,6 +653,50 @@ exports.sendMessage = async (req, res) => {
                 "new_message",
                 populatedMessage
             );
+
+            let recipientIds = [];
+
+            if (conversation.type === "DIRECT") {
+                recipientIds = conversation.participants
+                    .map((participantId) => participantId.toString())
+                    .filter((participantId) =>
+                        participantId !== user._id.toString()
+                    );
+            } else if (conversation.type === "DEPARTMENT") {
+                const escapedDepartment = (conversation.department || "")
+                    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                const departmentUsers = await User.find({
+                    status: "ACTIVE",
+                    department: {
+                        $regex: `^${escapedDepartment}$`,
+                        $options: "i",
+                    },
+                    _id: { $ne: user._id },
+                }).select("_id");
+
+                recipientIds = departmentUsers.map((recipient) =>
+                    recipient._id.toString()
+                );
+            }
+
+            const notificationPayload = {
+                conversationId: conversationId.toString(),
+                messageId: populatedMessage._id.toString(),
+                senderId: user._id.toString(),
+                senderName: user.name || user.username || "User",
+                conversationType: conversation.type,
+                text: cleanMessage ||
+                    (messageAttachments[0]?.fileName
+                        ? `Sent an attachment: ${messageAttachments[0].fileName}`
+                        : "Sent a new message"),
+            };
+
+            recipientIds.forEach((recipientId) => {
+                io.to(recipientId).emit(
+                    "new_message_notification",
+                    notificationPayload
+                );
+            });
         }
 
         return res.status(201).json({
@@ -790,6 +842,14 @@ exports.editMessage = async (req, res) => {
 
         await existingMessage.save();
 
+        const io = req.app.get("io");
+        if (io) {
+            io.to(existingMessage.conversation.toString()).emit(
+                "message_updated",
+                existingMessage
+            );
+        }
+
         return res.status(200).json({
             success: true,
             message: "Message updated successfully",
@@ -848,6 +908,17 @@ exports.deleteMessage = async (req, res) => {
         existingMessage.attachments = [];
 
         await existingMessage.save();
+
+        const io = req.app.get("io");
+        if (io) {
+            io.to(existingMessage.conversation.toString()).emit(
+                "message_deleted",
+                {
+                    messageId: existingMessage._id.toString(),
+                    conversationId: existingMessage.conversation.toString(),
+                }
+            );
+        }
 
         return res.status(200).json({
             success: true,
