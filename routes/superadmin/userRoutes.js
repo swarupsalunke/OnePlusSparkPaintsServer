@@ -4,6 +4,7 @@ const multer = require("multer");
 const router = express.Router();
 
 const uploadProfile = require("../../middleware/uploadProfile");
+const uploadDocument = require("../../middleware/uploadMiddleware");
 
 const {
   createUser,
@@ -20,6 +21,8 @@ const {
   downloadUserTemplate,
   previewUsersImport,
   confirmUsersImport,
+  getUserActivity,
+  createUserActivity,
 } = require("../../controllers/superadmin/userController");
 
 const uploadImportCsv = multer({
@@ -127,6 +130,33 @@ router.post(
   authMiddleware,
   roleMiddleware("SUPER_ADMIN"),
   confirmUsersImport
+);
+
+router.get(
+  "/:id/activity",
+  authMiddleware,
+  roleMiddleware(
+    "SUPER_ADMIN",
+    "DIRECTOR",
+    "MANAGER",
+    "ACCOUNTANT",
+    "SALES_EXECUTIVE"
+  ),
+  getUserActivity
+);
+
+router.post(
+  "/:id/activity",
+  authMiddleware,
+  roleMiddleware(
+    "SUPER_ADMIN",
+    "DIRECTOR",
+    "MANAGER",
+    "ACCOUNTANT",
+    "SALES_EXECUTIVE"
+  ),
+  uploadDocument.single("attachment"),
+  createUserActivity
 );
 
 // ==========================================

@@ -12,6 +12,8 @@ const userActivitySchema = new mongoose.Schema(
     role: {
       type: String,
       enum: [
+        "SUPER_ADMIN",
+        "DIRECTOR",
         "PAINTER",
         "DEALER",
         "SALES_EXECUTIVE",
@@ -22,9 +24,8 @@ const userActivitySchema = new mongoose.Schema(
         "SALES_MANAGER",
         "ACCOUNT_MANAGER",
         "MARKETING_MANAGER",
-        // "HR_ADMIN_EXECUTIVE",
-        // "DIRECTOR",
-        // "MANAGER",
+        "HR_ADMIN_EXECUTIVE",
+        "MANAGER",
       ],
       required: true,
     },

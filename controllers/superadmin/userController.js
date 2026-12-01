@@ -4,11 +4,131 @@ const crypto = require("crypto");
 const csv = require("csv-parser");
 const { Readable } = require("stream");
 const User = require("../../models/superadmin/User");
+const UserActivity = require("../../models/superadmin/UserActivity");
 const Order = require("../../models/superadmin/Order");
 const RewardTransaction = require("../../models/superadmin/RewardTransaction");
 const PainterProfile = require("../../models/painter/PainterProfile");
 const DealerRegistration = require("../../models/salesExecutive/DealerRegistration");
 const PainterRegistration = require("../../models/salesExecutive/PainterRegistration");
+
+const USER_ACTIVITY_TYPES = [
+  "Notes Added",
+  "Interested",
+  "Customer is busy",
+  "Call back later",
+  "Not Interested",
+];
+
+const getUserActivity = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid user ID",
+      });
+    }
+
+    const user = await User.findById(req.params.id).select("_id");
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found",
+      });
+    }
+
+    const activities = await UserActivity.find({ user: user._id })
+      .sort({ occurredAt: -1, createdAt: -1 })
+      .lean();
+
+    return res.status(200).json({
+      success: true,
+      activities,
+    });
+  } catch (error) {
+    console.error("Get user activity error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch user activity",
+    });
+  }
+};
+
+const createUserActivity = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid user ID",
+      });
+    }
+
+    const activityType = String(req.body.activityType || "").trim();
+    const note = String(req.body.note || "").trim();
+
+    if (!USER_ACTIVITY_TYPES.includes(activityType)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid activity type",
+      });
+    }
+
+    if (activityType === "Notes Added" && !note && !req.file) {
+      return res.status(400).json({
+        success: false,
+        message: "Add a note or attach a file",
+      });
+    }
+
+    const user = await User.findById(req.params.id).select("_id role");
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found",
+      });
+    }
+
+    const attachment = req.file
+      ? {
+          url: `/uploads/documents/${req.file.filename}`,
+          name: req.file.originalname,
+          mimeType: req.file.mimetype,
+          size: req.file.size,
+        }
+      : undefined;
+
+    const activity = await UserActivity.create({
+      user: user._id,
+      role: user.role,
+      activityType,
+      occurredAt: new Date(),
+      metadata: {
+        description:
+          note ||
+          (attachment
+            ? `Attachment added: ${attachment.name}`
+            : activityType),
+        ...(note && { note }),
+        ...(attachment && { attachment }),
+      },
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: "Activity saved successfully",
+      activity,
+    });
+  } catch (error) {
+    console.error("Create user activity error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to save user activity",
+    });
+  }
+};
 
 // ==========================================
 // CREATE USER
@@ -2355,4 +2475,6 @@ module.exports = {
   getUserStats,
   previewUsersImport,
   confirmUsersImport,
+  getUserActivity,
+  createUserActivity,
 };
