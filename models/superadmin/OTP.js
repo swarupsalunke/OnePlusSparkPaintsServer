@@ -27,6 +27,16 @@ const otpSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+
+    failedAttempts: {
+      type: Number,
+      default: 0,
+    },
+
+    resetUsed: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,

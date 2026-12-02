@@ -20,6 +20,7 @@ const notificationSchema = new mongoose.Schema(
         "ALL_USERS",
         "DEALERS",
         "PAINTERS",
+        "SALES_EXECUTIVES",
         "REFERRERS",
         "STORE_STAFF",
         "SUBSCRIBERS",

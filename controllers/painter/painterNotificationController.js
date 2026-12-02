@@ -36,6 +36,7 @@ exports.getPainterNotificationById = async (req, res) => {
     const notification = await Notification.findOne({
       _id: req.params.id,
       userType: { $in: ["PAINTERS", "ALL_USERS"] },
+      status: "SENT",
     });
 
     if (!notification) {
