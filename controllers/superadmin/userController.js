@@ -18,6 +18,9 @@ const USER_ACTIVITY_TYPES = [
   "Call back later",
   "Not Interested",
 ];
+const DASHBOARD_TIME_ZONE = "Asia/Kolkata";
+const DASHBOARD_TIME_ZONE_OFFSET = "+05:30";
+const DASHBOARD_TIME_ZONE_OFFSET_MINUTES = 330;
 
 const getUserActivity = async (req, res) => {
   try {
@@ -1415,6 +1418,64 @@ const requestKycCorrection = async (req, res) => {
 
 const getUserStats = async (req, res) => {
   try {
+    const { fromDate: requestedFromDate, toDate: requestedToDate } = req.query;
+    const hasDateRange =
+      requestedFromDate !== undefined || requestedToDate !== undefined;
+    let startDate;
+    let endDate;
+    let startDateKey;
+    let endDateKey;
+
+    if (hasDateRange) {
+      const isValidDate = (value) => {
+        if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+          return false;
+        }
+
+        const date = new Date(`${value}T00:00:00.000Z`);
+        return (
+          !Number.isNaN(date.getTime()) &&
+          date.toISOString().slice(0, 10) === value
+        );
+      };
+
+      if (
+        !isValidDate(requestedFromDate) ||
+        !isValidDate(requestedToDate) ||
+        requestedFromDate > requestedToDate
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Please provide a valid fromDate and toDate range (YYYY-MM-DD).",
+        });
+      }
+
+      startDateKey = requestedFromDate;
+      endDateKey = requestedToDate;
+      startDate = new Date(
+        `${requestedFromDate}T00:00:00${DASHBOARD_TIME_ZONE_OFFSET}`
+      );
+      endDate = new Date(
+        `${requestedToDate}T00:00:00${DASHBOARD_TIME_ZONE_OFFSET}`
+      );
+      endDate.setUTCDate(endDate.getUTCDate() + 1);
+    } else {
+      const todayInDashboardTimeZone = new Date(
+        Date.now() + DASHBOARD_TIME_ZONE_OFFSET_MINUTES * 60 * 1000
+      );
+      endDateKey = todayInDashboardTimeZone.toISOString().slice(0, 10);
+      const firstDate = new Date(`${endDateKey}T00:00:00.000Z`);
+      firstDate.setUTCDate(firstDate.getUTCDate() - 6);
+      startDateKey = firstDate.toISOString().slice(0, 10);
+      startDate = new Date(
+        `${startDateKey}T00:00:00${DASHBOARD_TIME_ZONE_OFFSET}`
+      );
+      endDate = new Date(
+        `${endDateKey}T00:00:00${DASHBOARD_TIME_ZONE_OFFSET}`
+      );
+      endDate.setUTCDate(endDate.getUTCDate() + 1);
+    }
+
     // ==========================================
     // BASIC COUNTS
     // ==========================================
@@ -1446,27 +1507,15 @@ const getUserStats = async (req, res) => {
       totalSalesResult[0]?.total || 0;
 
     // ==========================================
-    // SALES OVERVIEW - LAST 7 DAYS
+    // SALES OVERVIEW - SELECTED DATE RANGE
     // ==========================================
-
-    const today = new Date();
-
-    const startDate = new Date();
-
-    startDate.setDate(today.getDate() - 6);
-
-    startDate.setHours(0, 0, 0, 0);
-
-    const endDate = new Date();
-
-    endDate.setHours(23, 59, 59, 999);
 
     const salesData = await Order.aggregate([
       {
         $match: {
           orderDate: {
             $gte: startDate,
-            $lte: endDate,
+            $lt: endDate,
           },
         },
       },
@@ -1477,6 +1526,7 @@ const getUserStats = async (req, res) => {
             $dateToString: {
               format: "%Y-%m-%d",
               date: "$orderDate",
+              timezone: DASHBOARD_TIME_ZONE,
             },
           },
 
@@ -1493,33 +1543,39 @@ const getUserStats = async (req, res) => {
       },
     ]);
 
+    const salesByDate = new Map(
+      salesData.map((item) => [item._id, item.sales])
+    );
+
     // ==========================================
-    // CREATE 7 DAYS DATA
+    // CREATE DAILY DATA FOR THE SELECTED RANGE
     // ==========================================
 
     const salesOverview = [];
 
-    for (let i = 6; i >= 0; i--) {
-      const date = new Date();
-
-      date.setDate(today.getDate() - i);
-
-      const dateKey =
-        date.toISOString().split("T")[0];
-
-      const found = salesData.find(
-        (item) => item._id === dateKey
-      );
+    for (
+      const date = new Date(`${startDateKey}T00:00:00.000Z`),
+        lastDate = new Date(`${endDateKey}T00:00:00.000Z`);
+      date <= lastDate;
+      date.setUTCDate(date.getUTCDate() + 1)
+    ) {
+      const dateKey = date.toISOString().slice(0, 10);
+      const labelDate = new Date(`${dateKey}T12:00:00.000Z`);
 
       salesOverview.push({
-        label: date.toLocaleDateString(
-          "en-IN",
-          {
-            weekday: "short",
-          }
-        ),
+        label: hasDateRange
+          ? labelDate.toLocaleDateString("en-IN", {
+              day: "2-digit",
+              month: "short",
+              year: "numeric",
+              timeZone: DASHBOARD_TIME_ZONE,
+            })
+          : labelDate.toLocaleDateString("en-IN", {
+              weekday: "short",
+              timeZone: DASHBOARD_TIME_ZONE,
+            }),
 
-        sales: found ? found.sales : 0,
+        sales: salesByDate.get(dateKey) || 0,
       });
     }
 
@@ -1527,16 +1583,29 @@ const getUserStats = async (req, res) => {
     // ORDER STATUS OVERVIEW
     // ==========================================
 
-    const orderStatusData = await Order.aggregate([
-      {
-        $group: {
-          _id: "$status",
-          value: {
-            $sum: 1,
+    const orderStatusPipeline = [];
+
+    if (hasDateRange) {
+      orderStatusPipeline.push({
+        $match: {
+          orderDate: {
+            $gte: startDate,
+            $lt: endDate,
           },
         },
+      });
+    }
+
+    orderStatusPipeline.push({
+      $group: {
+        _id: "$status",
+        value: {
+          $sum: 1,
+        },
       },
-    ]);
+    });
+
+    const orderStatusData = await Order.aggregate(orderStatusPipeline);
 
     const orderStatuses = [
       "Draft",
