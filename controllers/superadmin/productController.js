@@ -9,6 +9,7 @@ const createProduct = async (req, res) => {
       category,
       subCategory,
       group,
+      company,
       brand,
       packingSize,
       mrp,
@@ -16,6 +17,7 @@ const createProduct = async (req, res) => {
       stockQuantity,
       status,
     } = req.body;
+    const companyName = String(company || brand || "").trim();
 
     // Check required fields
     if (
@@ -23,10 +25,9 @@ const createProduct = async (req, res) => {
       !sku ||
       !category ||
       !group ||
-      !brand ||
+      !companyName ||
       !packingSize ||
-      mrp === undefined ||
-      discountPrice === undefined
+      mrp === undefined
     ) {
       return res.status(400).json({
         success: false,
@@ -61,11 +62,18 @@ const createProduct = async (req, res) => {
       category,
       subCategory,
       group,
-      brand,
+      company: companyName,
+      brand: companyName,
       packingSize,
       mrp,
-      discountPrice,
-      stockQuantity,
+      discountPrice:
+        discountPrice === undefined || discountPrice === ""
+          ? 0
+          : discountPrice,
+      stockQuantity:
+        stockQuantity === undefined || stockQuantity === ""
+          ? 0
+          : stockQuantity,
       status,
       image,
     });
@@ -228,6 +236,14 @@ const updateProduct = async (
     const updateData = {
       ...req.body,
     };
+
+    if (updateData.company !== undefined || updateData.brand !== undefined) {
+      const companyName = String(
+        updateData.company || updateData.brand || ""
+      ).trim();
+      updateData.company = companyName;
+      updateData.brand = companyName;
+    }
 
     // Update image only when a new image is selected
     if (req.file) {

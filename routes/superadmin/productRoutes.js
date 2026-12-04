@@ -10,10 +10,28 @@ const {
   updateProduct,
   deleteProduct,
 } = require("../../controllers/superadmin/productController");
+const {
+  getProductAttributes,
+  createProductAttribute,
+} = require("../../controllers/superadmin/productAttributeController");
 
 const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
 const productUpload = require("../../middleware/productUpload");
+
+router.get(
+  "/attributes",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
+  getProductAttributes
+);
+
+router.post(
+  "/attributes",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
+  createProductAttribute
+);
 
 // ==========================================
 // CREATE PRODUCT

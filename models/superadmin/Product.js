@@ -37,15 +37,14 @@ const productSchema = new mongoose.Schema(
 
     group: {
       type: String,
-      enum: [
-        "Paints",
-        "Primers",
-        "Putty & Fillers",
-        "Thinners",
-        "Others",
-      ],
       default: "Others",
       trim: true,
+    },
+
+    company: {
+      type: String,
+      trim: true,
+      default: "",
     },
 
     brand: {
@@ -70,6 +69,7 @@ const productSchema = new mongoose.Schema(
       type: Number,
       required: true,
       min: 0,
+      default: 0,
     },
 
     stockQuantity: {
