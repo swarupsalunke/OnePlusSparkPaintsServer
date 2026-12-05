@@ -5,6 +5,10 @@ const router = express.Router();
 
 const uploadProfile = require("../../middleware/uploadProfile");
 const uploadDocument = require("../../middleware/uploadMiddleware");
+const {
+  getBranches,
+  createBranch,
+} = require("../../controllers/superadmin/branchController");
 
 const {
   createUser,
@@ -91,6 +95,20 @@ router.get(
 // IMPORTANT:
 // /stats MUST COME BEFORE /:id
 // ==========================================
+
+router.get(
+  "/branches",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN"),
+  getBranches
+);
+
+router.post(
+  "/branches",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN"),
+  createBranch
+);
 
 router.get(
   "/stats",
