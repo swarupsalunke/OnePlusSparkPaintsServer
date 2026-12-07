@@ -1,23 +1,53 @@
 const express = require("express");
 
 const router = express.Router();
+const authMiddleware = require("../../middleware/authMiddleware");
+const roleMiddleware = require("../../middleware/roleMiddleware");
 
 const {
   createNotification,
+  getRecipientNotifications,
   getNotifications,
   getNotificationById,
   updateNotification,
   deleteNotification,
 } = require("../../controllers/superadmin/notificationController");
 
-router.post("/", createNotification);
+router.post(
+  "/",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN"),
+  createNotification
+);
 
-router.get("/", getNotifications);
+router.get("/inbox", authMiddleware, getRecipientNotifications);
 
-router.get("/:id", getNotificationById);
+router.get(
+  "/",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN"),
+  getNotifications
+);
 
-router.put("/:id", updateNotification);
+router.get(
+  "/:id",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN"),
+  getNotificationById
+);
 
-router.delete("/:id", deleteNotification);
+router.put(
+  "/:id",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN"),
+  updateNotification
+);
+
+router.delete(
+  "/:id",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN"),
+  deleteNotification
+);
 
 module.exports = router;

@@ -18,6 +18,7 @@ const notificationSchema = new mongoose.Schema(
       type: String,
       enum: [
         "ALL_USERS",
+        "SUPER_ADMIN",
         "DEALERS",
         "PAINTERS",
         "SALES_EXECUTIVES",
@@ -30,8 +31,8 @@ const notificationSchema = new mongoose.Schema(
 
     targetAudience: {
       type: String,
-      required: true,
       trim: true,
+      default: "",
     },
 
     message: {

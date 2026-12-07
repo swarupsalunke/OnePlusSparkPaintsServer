@@ -43,4 +43,40 @@ const sendPasswordResetEmail = async (email, otp) => {
   });
 };
 
+const escapeHtml = (value) =>
+  String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
+const sendNotificationEmail = async (recipients, title, message) => {
+  if (!recipients.length) {
+    throw new Error("No email recipients were found for this notification");
+  }
+
+  const transporter = createTransporter();
+  const info = await transporter.sendMail({
+    from: process.env.SMTP_FROM || process.env.SMTP_USER,
+    to: recipients[0],
+    bcc: recipients.slice(1),
+    subject: title,
+    text: message,
+    html: `<h2>${escapeHtml(title)}</h2><p>${escapeHtml(message).replace(
+      /\r?\n/g,
+      "<br>"
+    )}</p>`,
+  });
+
+  if (
+    info.rejected?.length ||
+    !Array.isArray(info.accepted) ||
+    info.accepted.length < recipients.length
+  ) {
+    throw new Error("The email provider did not accept all notification recipients");
+  }
+};
+
 module.exports = sendPasswordResetEmail;
+module.exports.sendNotificationEmail = sendNotificationEmail;

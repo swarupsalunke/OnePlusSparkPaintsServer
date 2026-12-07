@@ -11,6 +11,12 @@ const {
   createLoyaltyTierType,
   getAllLoyaltyTierTypes,
 } = require("../../controllers/superadmin/loyaltyTierController");
+const {
+  getProductPointRules,
+  saveProductPointRule,
+} = require("../../controllers/superadmin/productPointController");
+const authMiddleware = require("../../middleware/authMiddleware");
+const roleMiddleware = require("../../middleware/roleMiddleware");
 
 const router = express.Router();
 
@@ -26,6 +32,19 @@ router.get("/stats", getLoyaltyTierStats);
 
 router.post("/types", createLoyaltyTierType);
 router.get("/types", getAllLoyaltyTierTypes);
+
+router.get(
+  "/product-points",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
+  getProductPointRules
+);
+router.put(
+  "/product-points/:productKey",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
+  saveProductPointRule
+);
 
 // =====================================================
 // LOYALTY TIER ROUTES

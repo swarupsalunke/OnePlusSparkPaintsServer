@@ -3,6 +3,11 @@ const QR = require("../../models/superadmin/QR");
 const QRScanHistory = require("../../models/superadmin/QRScanHistory");
 const Product = require("../../models/superadmin/Product");
 const User = require("../../models/superadmin/User");
+const ProductPointRule = require("../../models/superadmin/ProductPointRule");
+const {
+  mergeProductPointRules,
+  resolveProductPoints,
+} = require("../../utils/productPointRules");
 
 const createQR = async (req, res) => {
   try {
@@ -13,7 +18,6 @@ const createQR = async (req, res) => {
       batchNo,
       dealer,
       painter,
-      points,
       expiryDate,
     } = req.body;
 
@@ -26,7 +30,6 @@ const createQR = async (req, res) => {
       !batchNo ||
       !dealer ||
       !painter ||
-      points === undefined ||
       !expiryDate
     ) {
       return res.status(400).json({
@@ -72,6 +75,19 @@ const createQR = async (req, res) => {
       });
     }
 
+    const savedPointRules = await ProductPointRule.find().lean();
+    const calculatedPoints = resolveProductPoints(
+      productData,
+      mergeProductPointRules(savedPointRules)
+    );
+
+    if (calculatedPoints === null) {
+      return res.status(400).json({
+        success: false,
+        message: `No 10L or 20L product point rule is configured for ${productData.productName}. Configure it in Loyalty Tier Management before generating this QR code.`,
+      });
+    }
+
 
     // Check dealer
     const dealerData = await User.findById(dealer);
@@ -114,7 +130,7 @@ const createQR = async (req, res) => {
       batchNo: batchNo.trim(),
       dealer,
       painter,
-      points,
+      points: calculatedPoints,
       status: "Unused",
       generatedOn: new Date(),
       expiryDate: expiry,

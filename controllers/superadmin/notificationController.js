@@ -1,4 +1,55 @@
 const Notification = require("../../models/superadmin/notificationModel");
+const User = require("../../models/superadmin/User");
+const {
+  sendNotificationEmail,
+} = require("../../services/passwordResetEmailService");
+
+const audienceRoles = {
+  SUPER_ADMIN: ["SUPER_ADMIN"],
+  DEALERS: ["DEALER"],
+  PAINTERS: ["PAINTER"],
+  SALES_EXECUTIVES: ["SALES_EXECUTIVE"],
+  STORE_STAFF: ["STORE_MANAGER", "STORE_CASHIER"],
+};
+
+const getUserFilter = (userType) => {
+  if (userType === "ALL_USERS") return {};
+  const roles = audienceRoles[userType];
+  return roles ? { role: { $in: roles } } : { _id: null };
+};
+
+const audienceByRole = {
+  SUPER_ADMIN: ["SUPER_ADMIN"],
+  DEALER: ["DEALERS"],
+  PAINTER: ["PAINTERS"],
+  SALES_EXECUTIVE: ["SALES_EXECUTIVES"],
+  STORE_MANAGER: ["STORE_STAFF"],
+  STORE_CASHIER: ["STORE_STAFF"],
+};
+
+exports.getRecipientNotifications = async (req, res) => {
+  try {
+    const userAudiences = audienceByRole[req.user.role] || [];
+    const notifications = await Notification.find({
+      status: "SENT",
+      userType: { $in: ["ALL_USERS", ...userAudiences] },
+    }).sort({ sentOn: -1, createdAt: -1 });
+
+    res.status(200).json({
+      success: true,
+      count: notifications.length,
+      notifications,
+    });
+  } catch (error) {
+    console.error("Get recipient notifications error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: "Failed to fetch recipient notifications",
+      error: error.message,
+    });
+  }
+};
 
 // =====================================================
 // CREATE NOTIFICATION
@@ -9,10 +60,8 @@ exports.createNotification = async (req, res) => {
       title,
       channel,
       userType,
-      targetAudience,
       message,
       territory,
-      status,
       sentTo,
       openRate,
       clickRate,
@@ -24,14 +73,15 @@ exports.createNotification = async (req, res) => {
       pushNotification,
     } = req.body;
 
+    const deliveryStatus = channel === "PUSH" ? "SENT" : "PENDING";
+
     const notification = await Notification.create({
       title,
       channel,
       userType,
-      targetAudience,
       message,
       territory: territory || "",
-      status: status || "PENDING",
+      status: deliveryStatus,
       sentTo: Number(sentTo) || 0,
       openRate: openRate || "-",
       clickRate: clickRate || "-",
@@ -44,12 +94,46 @@ exports.createNotification = async (req, res) => {
         pushNotification !== undefined
           ? pushNotification
           : true,
-      sentOn: new Date(),
+      sentOn: deliveryStatus === "SENT" ? new Date() : null,
     });
+
+    if (channel === "EMAIL") {
+      try {
+        const recipients = await User.find(getUserFilter(userType))
+          .select("email")
+          .lean();
+        const recipientEmails = [
+          ...new Set(
+            recipients
+              .map((recipient) => recipient.email?.trim().toLowerCase())
+              .filter(Boolean)
+          ),
+        ];
+
+        await sendNotificationEmail(recipientEmails, title, message);
+        notification.status = "SENT";
+        notification.sentTo = recipientEmails.length;
+        notification.sentOn = new Date();
+        await notification.save();
+      } catch (deliveryError) {
+        notification.status = "FAILED";
+        notification.sentOn = null;
+        await notification.save();
+        return res.status(502).json({
+          success: false,
+          message: "Notification was created but email delivery failed",
+          notification,
+          error: deliveryError.message,
+        });
+      }
+    }
 
     res.status(201).json({
       success: true,
-      message: "Notification created successfully",
+      message:
+        channel === "SMS"
+          ? "Notification created; SMS delivery is pending because no SMS provider is configured"
+          : "Notification created successfully",
       notification,
     });
   } catch (error) {
@@ -131,7 +215,6 @@ exports.updateNotification = async (req, res) => {
       title,
       channel,
       userType,
-      targetAudience,
       message,
       territory,
       status,
@@ -153,7 +236,6 @@ exports.updateNotification = async (req, res) => {
           title,
           channel,
           userType,
-          targetAudience,
           message,
           territory:
             territory !== undefined ? territory : "",
