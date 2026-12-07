@@ -10,8 +10,7 @@ const User = require("../../models/superadmin/User");
 // HELPERS
 // =====================================================
 
-const getFileUrl = (file) =>
-  file ? `/uploads/documents/${file.filename}` : "";
+const getFileUrl = (file) => file?.path || "";
 
 const getRegistrationFiles = (files = {}) => ({
   gstCertificate: getFileUrl(files.gstCertificate?.[0]),

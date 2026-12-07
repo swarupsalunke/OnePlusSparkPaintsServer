@@ -85,6 +85,10 @@ exports.downloadPainterSchemePdf = async (req, res) => {
       });
     }
 
+    if (/^https?:\/\//i.test(scheme.pdf)) {
+      return res.redirect(scheme.pdf);
+    }
+
     const path = require("path");
 
     const relativePath = scheme.pdf.replace(/^[/\\]+/, "");

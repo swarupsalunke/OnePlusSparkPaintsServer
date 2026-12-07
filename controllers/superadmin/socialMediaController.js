@@ -39,9 +39,7 @@ const createPost = async (req, res) => {
         : undefined,
 
       // Uploaded image
-      image: req.file
-        ? `/uploads/documents/${req.file.filename}`
-        : "",
+      image: req.file?.path || "",
     });
 
     const savedPost = await post.save();
@@ -193,8 +191,7 @@ const updatePost = async (req, res) => {
 
     // New image uploaded
     if (req.file) {
-      updateData.image =
-        `/uploads/documents/${req.file.filename}`;
+      updateData.image = req.file.path;
     }
 
     const updatedPost =

@@ -93,14 +93,10 @@ exports.createScheme = async (req, res) => {
     }
 
     // Banner upload
-    const banner = req.files?.banner
-      ? `/uploads/schemes/${req.files.banner[0].filename}`
-      : "";
+    const banner = req.files?.banner?.[0]?.path || "";
 
     // PDF upload
-    const pdf = req.files?.pdf
-      ? `/uploads/schemes/${req.files.pdf[0].filename}`
-      : "";
+    const pdf = req.files?.pdf?.[0]?.path || "";
 
     // Calculate status
     const status = getSchemeStatus(startDate, endDate);
@@ -322,11 +318,11 @@ exports.updateScheme = async (req, res) => {
     }
 
     if (req.files?.banner) {
-      scheme.banner = `/uploads/schemes/${req.files.banner[0].filename}`;
+      scheme.banner = req.files.banner[0].path;
     }
 
     if (req.files?.pdf) {
-      scheme.pdf = `/uploads/schemes/${req.files.pdf[0].filename}`;
+      scheme.pdf = req.files.pdf[0].path;
     }
 
     scheme.status = getSchemeStatus(

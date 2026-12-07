@@ -84,13 +84,9 @@ const createComplaint = async (req, res) => {
       }
     }
 
-    const images = (req.files?.images || []).map(
-      (file) => `/uploads/documents/${file.filename}`
-    );
+    const images = (req.files?.images || []).map((file) => file.path);
 
-    const documents = (req.files?.documents || []).map(
-      (file) => `/uploads/documents/${file.filename}`
-    );
+    const documents = (req.files?.documents || []).map((file) => file.path);
 
     const complaint = await Complaint.create({
       complaintId: generateComplaintId(),

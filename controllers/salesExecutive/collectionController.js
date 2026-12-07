@@ -36,8 +36,7 @@ const calculateCollectedAmount = (collections) =>
         0
     );
 
-const getFileUrl = (file) =>
-    file ? `/uploads/documents/${file.filename}` : "";
+const getFileUrl = (file) => file?.path || "";
 
 // GET OUTSTANDING INVOICES
 const getOutstandingInvoices = async (req, res) => {

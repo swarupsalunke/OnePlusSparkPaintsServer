@@ -152,7 +152,7 @@ const updateProfilePicture = async (req, res) => {
       });
     }
 
-    const profilePicture = `/uploads/dealer-profile/${req.file.filename}`;
+    const profilePicture = req.file.path;
 
     const profile = await DealerProfile.findOneAndUpdate(
       { dealer: dealerId },

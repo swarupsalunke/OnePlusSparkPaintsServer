@@ -50,9 +50,7 @@ const createProduct = async (req, res) => {
     }
 
     // Product image
-    const image = req.file
-      ? `/uploads/products/${req.file.filename}`
-      : "";
+    const image = req.file?.path || "";
 
     // Create product
     const product = await Product.create({
@@ -247,7 +245,7 @@ const updateProduct = async (
 
     // Update image only when a new image is selected
     if (req.file) {
-      updateData.image = `/uploads/products/${req.file.filename}`;
+      updateData.image = req.file.path;
     }
 
     const product =

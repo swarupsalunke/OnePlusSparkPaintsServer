@@ -923,7 +923,7 @@ exports.updateVisitDetails = async (req, res) => {
     }
 
     if (req.file) {
-      updateData.visitPhoto = `/uploads/sales-visits/${req.file.filename}`;
+      updateData.visitPhoto = req.file.path;
     }
 
     const visit = await Visit.findByIdAndUpdate(

@@ -1,7 +1,6 @@
 const express = require("express");
 const multer = require("multer");
-const fs = require("fs");
-const path = require("path");
+const createCloudinaryStorage = require("../../middleware/createCloudinaryStorage");
 
 const authMiddleware =
   require("../../middleware/authMiddleware");
@@ -23,44 +22,8 @@ const {
 const router = express.Router();
 
 
-// ======================================================
-// DISPATCH UPLOAD DIRECTORY
-// ======================================================
-
-const uploadDir = path.join(
-  __dirname,
-  "../uploads/dispatch"
-);
-
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, {
-    recursive: true,
-  });
-}
-
-
-// ======================================================
-// MULTER STORAGE
-// ======================================================
-
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, uploadDir);
-  },
-
-  filename: (req, file, cb) => {
-    const uniqueName =
-      `${Date.now()}-${file.originalname.replace(
-        /\s+/g,
-        "-"
-      )}`;
-
-    cb(null, uniqueName);
-  },
-});
-
 const upload = multer({
-  storage,
+  storage: createCloudinaryStorage("oneplussparkpaints/dispatch"),
 });
 
 

@@ -49,10 +49,7 @@ const createPainterFeedback = async (req, res) => {
         }
 
         const attachments = req.files
-            ? req.files.map(
-                  (file) =>
-                      `/uploads/painter-feedback/${file.filename}`
-              )
+            ? req.files.map((file) => file.path)
             : [];
 
         const feedback = await PainterFeedback.create({

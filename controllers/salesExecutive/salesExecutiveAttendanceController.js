@@ -37,7 +37,7 @@ const checkIn = async (req, res) => {
       });
     }
 
-    const selfiePath = `/uploads/sales-executive/attendance/${req.file.filename}`;
+    const selfiePath = req.file.path;
 
     const attendance = await SalesExecutiveAttendance.create({
       salesExecutive: salesExecutiveId,

@@ -37,7 +37,7 @@ const uploadVoiceVideo = async (req, res) => {
             });
         }
 
-        const videoPath = `/uploads/painter-voice/${req.file.filename}`;
+        const videoPath = req.file.path;
 
         const voiceVideo = await PainterVoiceVideo.create({
             painter: painterId,

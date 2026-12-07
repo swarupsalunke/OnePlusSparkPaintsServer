@@ -25,7 +25,7 @@ const generateRegistrationId = () => {
 
 // Get uploaded file URL
 const getFileUrl = (file) => {
-  return file ? `/uploads/documents/${file.filename}` : "";
+  return file?.path || "";
 };
 
 // ======================================

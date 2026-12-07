@@ -67,9 +67,9 @@ exports.createDocument = async (req, res) => {
       category,
       customCategory: customCategory || "",
 
-      fileName: req.file.filename,
+      fileName: req.file.originalname,
 
-      fileUrl: `/uploads/documents/${req.file.filename}`,
+      fileUrl: req.file.path,
 
       fileType,
 
@@ -277,9 +277,8 @@ exports.updateDocument = async (req, res) => {
         fileType = "DOCUMENT";
       }
 
-      updateData.fileName = req.file.filename;
-      updateData.fileUrl =
-        `/uploads/documents/${req.file.filename}`;
+      updateData.fileName = req.file.originalname;
+      updateData.fileUrl = req.file.path;
       updateData.fileType = fileType;
       updateData.fileSize = req.file.size;
     }
@@ -467,6 +466,16 @@ exports.downloadDocument = async (req, res) => {
         success: false,
         message: "Document file not available",
       });
+    }
+
+    if (/^https?:\/\//i.test(document.fileUrl)) {
+      await Document.findByIdAndUpdate(document._id, {
+        $inc: {
+          downloadCount: 1,
+        },
+      });
+
+      return res.redirect(document.fileUrl);
     }
 
     const filePath = path.join(

@@ -45,7 +45,7 @@ const createComplaint = async (req, res) => {
 
     const attachments = (req.files || []).map((file) => ({
       fileName: file.originalname,
-      fileUrl: `/uploads/complaints/${file.filename}`,
+      fileUrl: file.path,
       fileType: file.mimetype,
     }));
 

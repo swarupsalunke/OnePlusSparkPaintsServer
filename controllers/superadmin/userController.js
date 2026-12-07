@@ -95,7 +95,7 @@ const createUserActivity = async (req, res) => {
 
     const attachment = req.file
       ? {
-          url: `/uploads/documents/${req.file.filename}`,
+          url: req.file.path,
           name: req.file.originalname,
           mimeType: req.file.mimetype,
           size: req.file.size,

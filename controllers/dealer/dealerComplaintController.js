@@ -28,8 +28,8 @@ const createComplaint = async (req, res) => {
       complaintType,
       subject,
       description,
-      images: req.files?.images?.map((file) => `/uploads/complaints/${file.filename}`) || [],
-      documents: req.files?.documents?.map((file) => `/uploads/complaints/${file.filename}`) || [],
+      images: req.files?.images?.map((file) => file.path) || [],
+      documents: req.files?.documents?.map((file) => file.path) || [],
     });
 
     res.status(201).json({

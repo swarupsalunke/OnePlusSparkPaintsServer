@@ -40,7 +40,7 @@ const editPainterProfile = async (req, res) => {
 
     // Profile image uploaded through Multer
     if (req.file) {
-      profile.profileImage = `/uploads/painter/${req.file.filename}`;
+      profile.profileImage = req.file.path;
     }
 
     await profile.save();

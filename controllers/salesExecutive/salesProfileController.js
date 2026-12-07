@@ -75,7 +75,7 @@ exports.updateSalesProfile = async (req, res) => {
 
         // Update profile picture when a new image is uploaded
         if (req.file) {
-            user.profilePicture = `/uploads/profiles/${req.file.filename}`;
+            user.profilePicture = req.file.path;
         }
 
         // Update name

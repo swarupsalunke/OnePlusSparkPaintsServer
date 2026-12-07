@@ -37,10 +37,7 @@ const uploadVoiceImages = async (req, res) => {
             });
         }
 
-        const imagePaths = req.files.map(
-            (file) =>
-                `/uploads/painter-voice-images/${file.filename}`
-        );
+        const imagePaths = req.files.map((file) => file.path);
 
         const voiceImages = await PainterVoiceImage.create({
             painter: painterId,
