@@ -39,14 +39,17 @@ const priceSchema = new mongoose.Schema(
     },
 
     priceListType: {
-      type: String,
-      enum: [
-        "DEALER",
-        "PAINTER",
-        "SEASONAL",
-        "PROMOTIONAL",
+      type: [
+        {
+          type: String,
+          enum: ["DEALER", "PAINTER", "SEASONAL", "PROMOTIONAL"],
+        },
       ],
       required: true,
+      validate: {
+        validator: (types) => types.length > 0,
+        message: "At least one price list type is required",
+      },
     },
 
     customerId: {

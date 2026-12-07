@@ -1,4 +1,19 @@
 const Price = require("../../models/superadmin/Price");
+const PRICE_LIST_TYPES = new Set([
+  "DEALER",
+  "PAINTER",
+  "SEASONAL",
+  "PROMOTIONAL",
+]);
+
+const normalizePriceListTypes = (value) =>
+  Array.isArray(value) ? value : value ? [value] : [];
+
+const hasValidPriceListTypes = (types) =>
+  types.length > 0 &&
+  types.every(
+    (type) => typeof type === "string" && PRICE_LIST_TYPES.has(type)
+  );
 
 const getPriceProducts = async (req, res) => {
   try {
@@ -49,7 +64,9 @@ const getPriceProducts = async (req, res) => {
 
     // Price List
     if (priceListType) {
-      filter.priceListType = priceListType;
+      filter.priceListType = {
+        $in: normalizePriceListTypes(priceListType),
+      };
     }
 
     // Effective Date
@@ -108,6 +125,7 @@ const createPrice = async (req, res) => {
       discountPrice,
       effectiveDate,
     } = req.body;
+    const priceListTypes = normalizePriceListTypes(priceListType);
 
     if (
       !productName ||
@@ -115,7 +133,6 @@ const createPrice = async (req, res) => {
       !category ||
       !brand ||
       !packingSize ||
-      !priceListType ||
       basePrice === undefined ||
       discountPercent === undefined ||
       discountPrice === undefined ||
@@ -127,6 +144,13 @@ const createPrice = async (req, res) => {
       });
     }
 
+    if (!hasValidPriceListTypes(priceListTypes)) {
+      return res.status(400).json({
+        success: false,
+        message: "Select at least one valid price list type",
+      });
+    }
+
     const price = await Price.create({
       productName,
       sku,
@@ -134,7 +158,7 @@ const createPrice = async (req, res) => {
       category,
       brand,
       packingSize,
-      priceListType,
+      priceListType: priceListTypes,
       customerId: customerId || null,
       basePrice,
       gstPercent: gstPercent || 0,
@@ -183,6 +207,7 @@ const updatePrice = async (req, res) => {
       discountPrice,
       effectiveDate,
     } = req.body;
+    const priceListTypes = normalizePriceListTypes(priceListType);
 
     const price = await Price.findById(id);
 
@@ -193,13 +218,20 @@ const updatePrice = async (req, res) => {
       });
     }
 
+    if (!hasValidPriceListTypes(priceListTypes)) {
+      return res.status(400).json({
+        success: false,
+        message: "Select at least one valid price list type",
+      });
+    }
+
     price.productName = productName;
     price.sku = sku;
     price.barcode = barcode || "";
     price.category = category;
     price.brand = brand;
     price.packingSize = packingSize;
-    price.priceListType = priceListType;
+    price.priceListType = priceListTypes;
     price.customerId = customerId || null;
     price.basePrice = basePrice;
     price.gstPercent = gstPercent || 0;
@@ -594,7 +626,7 @@ const bulkCreatePrices = async (req, res) => {
 
     const formattedPrices = prices.map((item) => ({
       product: item.product,
-      priceListType: item.priceListType,
+      priceListType: normalizePriceListTypes(item.priceListType),
       customerId: item.customerId || null,
       basePrice: item.basePrice,
       gstPercent: item.gstPercent || 0,
