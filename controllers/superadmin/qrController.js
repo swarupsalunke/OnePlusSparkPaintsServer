@@ -5,6 +5,7 @@ const Product = require("../../models/superadmin/Product");
 const User = require("../../models/superadmin/User");
 const ProductPointRule = require("../../models/superadmin/ProductPointRule");
 const {
+  getLitreBucket,
   mergeProductPointRules,
   resolveProductPoints,
 } = require("../../utils/productPointRules");
@@ -75,6 +76,13 @@ const createQR = async (req, res) => {
       });
     }
 
+    if (!getLitreBucket(productData.packingSize)) {
+      return res.status(400).json({
+        success: false,
+        message: `Unsupported packing size "${productData.packingSize}". QR point calculation supports only 10L and 20L products.`,
+      });
+    }
+
     const savedPointRules = await ProductPointRule.find().lean();
     const calculatedPoints = resolveProductPoints(
       productData,
@@ -84,7 +92,7 @@ const createQR = async (req, res) => {
     if (calculatedPoints === null) {
       return res.status(400).json({
         success: false,
-        message: `No 10L or 20L product point rule is configured for ${productData.productName}. Configure it in Loyalty Tier Management before generating this QR code.`,
+        message: `No product point rule is configured for ${productData.productName}. Configure it in Loyalty Tier Management before generating this QR code.`,
       });
     }
 

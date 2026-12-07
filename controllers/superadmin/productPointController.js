@@ -2,6 +2,7 @@ const Product = require("../../models/superadmin/Product");
 const ProductPointRule = require("../../models/superadmin/ProductPointRule");
 const {
   findProductPointRule,
+  getLitreBucket,
   mergeProductPointRules,
   normalizeProductKey,
 } = require("../../utils/productPointRules");
@@ -17,8 +18,17 @@ exports.getProductPointRules = async (req, res) => {
 
     const rules = mergeProductPointRules(savedRules);
     const catalogGroups = new Map();
+    const unsupportedProducts = [];
 
     products.forEach((product) => {
+      if (!getLitreBucket(product.packingSize)) {
+        unsupportedProducts.push({
+          productName: product.productName,
+          packingSize: product.packingSize,
+        });
+        return;
+      }
+
       const rule = findProductPointRule(product.productName, rules);
       if (rule) {
         rule.products = [...(rule.products || []), product];
@@ -47,6 +57,7 @@ exports.getProductPointRules = async (req, res) => {
     return res.status(200).json({
       success: true,
       rules: [...rules, ...catalogGroups.values()],
+      unsupportedProducts,
     });
   } catch (error) {
     console.error("Fetch product point rules error:", error);

@@ -90,6 +90,8 @@ test("does not calculate points for unsupported pack sizes or products", () => {
   const rules = mergeProductPointRules();
 
   assert.equal(getLitreBucket("5L Can"), null);
+  assert.equal(getLitreBucket("40"), null);
+  assert.equal(getLitreBucket("40L Bucket"), null);
   assert.equal(
     resolveProductPoints(
       { productName: "Unknown Paint", packingSize: "20L Bucket" },
