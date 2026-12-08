@@ -5,6 +5,7 @@ const router = express.Router();
 const {
   createIncome,
   createExpense,
+  createInvoice,
   getFinanceTransactions,
   getFinanceDashboard,
   updateFinanceTransaction,
@@ -22,6 +23,9 @@ router.post("/income", createIncome);
 
 // Expense
 router.post("/expense", createExpense);
+
+// Invoice
+router.post("/invoice", createInvoice);
 
 // Update Transaction
 router.put("/transactions/:id", updateFinanceTransaction);

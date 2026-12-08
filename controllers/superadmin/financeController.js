@@ -123,6 +123,60 @@ const createExpense = async (req, res) => {
   }
 };
 
+// ===============================
+// CREATE INVOICE
+// ===============================
+const createInvoice = async (req, res) => {
+  try {
+    const {
+      date,
+      description,
+      category,
+      account,
+      amount,
+      invoice,
+      vendor,
+      assignedTo,
+    } = req.body;
+
+    if (!description || !category || !account || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Description, category, account and a positive amount are required",
+      });
+    }
+
+    const transaction = await FinanceTransaction.create({
+      transactionId: await generateTransactionId("INV"),
+      type: "INVOICE",
+      date: date || new Date(),
+      description,
+      category,
+      account,
+      amount: Number(amount),
+      paymentMode: "NA",
+      status: "OUTSTANDING",
+      invoice: invoice || "",
+      vendor: vendor || "",
+      assignedTo: assignedTo || null,
+    });
+
+    res.status(201).json({
+      success: true,
+      message: "Invoice created successfully",
+      transaction,
+    });
+  } catch (error) {
+    console.error("Create invoice error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: "Failed to create invoice",
+      error: error.message,
+    });
+  }
+};
+
 
 // ===============================
 // GET ALL TRANSACTIONS
@@ -182,7 +236,9 @@ const getFinanceDashboard = async (req, res) => {
 
     // Outstanding
     const outstandingTransactions = transactions.filter(
-      (item) => item.type === "OUTSTANDING"
+      (item) =>
+        (item.type === "OUTSTANDING" && !["PAID", "RECEIVED"].includes(item.status)) ||
+        (item.type === "INVOICE" && item.status === "OUTSTANDING")
     );
 
     const outstandingReceivables = outstandingTransactions.reduce(
@@ -192,7 +248,9 @@ const getFinanceDashboard = async (req, res) => {
 
     // Pending payments
     const pendingTransactions = transactions.filter(
-      (item) => item.type === "PENDING_PAYMENT"
+      (item) =>
+        item.type === "PENDING_PAYMENT" &&
+        !["PAID", "RECEIVED"].includes(item.status)
     );
 
     const outstandingPayables = pendingTransactions.reduce(
@@ -219,7 +277,11 @@ const getFinanceDashboard = async (req, res) => {
     );
 
     // Cash in hand
-    const cashInHand = totalIncome - totalExpenses;
+    const paidExpenses = transactions
+      .filter((item) => item.type === "PENDING_PAYMENT" && item.status === "PAID")
+      .reduce((sum, item) => sum + item.amount, 0);
+
+    const cashInHand = totalIncome - paidExpenses;
 
     res.status(200).json({
       success: true,
@@ -341,6 +403,7 @@ const deleteFinanceTransaction = async (req, res) => {
 module.exports = {
   createIncome,
   createExpense,
+  createInvoice,
   getFinanceTransactions,
   getFinanceDashboard,
   updateFinanceTransaction,
