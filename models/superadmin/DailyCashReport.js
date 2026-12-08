@@ -11,6 +11,11 @@ const dailyCashReportSchema = new mongoose.Schema(
     shift: { type: String, required: true, trim: true },
     branch: { type: String, required: true, trim: true },
     storeName: { type: String, required: true, trim: true },
+    cashierId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
     cashierName: { type: String, required: true, trim: true },
 
     status: {
@@ -167,6 +172,11 @@ const dailyCashReportSchema = new mongoose.Schema(
     // ADVANCE SALARY
     advanceSalary: [
       {
+        employeeId: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "Employee",
+          default: null,
+        },
         employeeName: { type: String, trim: true },
         amount: { type: Number, default: 0, min: 0 },
         paymentMode: {

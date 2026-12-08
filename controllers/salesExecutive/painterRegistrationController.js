@@ -4,6 +4,8 @@ const crypto = require("crypto");
 
 const PainterRegistration = require("../../models/salesExecutive/PainterRegistration");
 const User = require("../../models/superadmin/User");
+const PainterProfile = require("../../models/painter/PainterProfile");
+const PainterBankDetails = require("../../models/painter/PainterBankDetails");
 
 // Generate next User ID
 const generateUserId = async () => {
@@ -423,8 +425,13 @@ exports.reviewPainterRegistration = async (req, res) => {
       });
     }
 
-    // Create Painter User account only after approval.
-    if (status === "APPROVED" && !registration.painterUser) {
+    // Create an active Painter account once KYC verification is reached.
+    // Pending KYC users can use the app, but payouts remain blocked until
+    // the KYC is fully approved.
+    if (
+      ["KYC_VERIFIED", "APPROVED"].includes(status) &&
+      !registration.painterUser
+    ) {
       const existingUser = await User.findOne({
         mobile: registration.mobile,
       });
@@ -457,8 +464,8 @@ exports.reviewPainterRegistration = async (req, res) => {
         address: registration.address,
         city: registration.city,
         role: "PAINTER",
-        status: "INACTIVE",
-        kycStatus: "APPROVED",
+        status: "ACTIVE",
+        kycStatus: status === "APPROVED" ? "APPROVED" : "PENDING",
         kyc: {
           aadhaarImage: registration.aadhaar,
           panImage: registration.panCard,
@@ -469,7 +476,82 @@ exports.reviewPainterRegistration = async (req, res) => {
         },
       });
 
+      await PainterProfile.findOneAndUpdate(
+        { painterId: painterUser._id },
+        {
+          painterId: painterUser._id,
+          name: registration.name,
+          mobile: registration.mobile,
+          email: registration.email || painterUser.email,
+          profileImage: registration.profilePhoto,
+          city: registration.city,
+          serviceableArea: registration.address,
+          kycStatus:
+            status === "APPROVED" ? "Verified" : "Pending",
+        },
+        { upsert: true, setDefaultsOnInsert: true }
+      );
+
+      await PainterBankDetails.findOneAndUpdate(
+        { painterId: painterUser._id },
+        {
+          painterId: painterUser._id,
+          accountHolder: registration.name,
+          bankName: "",
+          accountNumber: registration.bankAccountNumber,
+          ifsc: registration.ifscCode,
+          verificationStatus:
+            status === "APPROVED" ? "Verified" : "Pending",
+        },
+        { upsert: true, setDefaultsOnInsert: true, runValidators: false }
+      );
+
       registration.painterUser = painterUser._id;
+    }
+
+    if (registration.painterUser) {
+      const painterUser = await User.findById(registration.painterUser);
+
+      if (painterUser) {
+        if (status === "KYC_VERIFIED") {
+          painterUser.status = "ACTIVE";
+          painterUser.kycStatus = "PENDING";
+        } else if (status === "APPROVED") {
+          painterUser.status = "ACTIVE";
+          painterUser.kycStatus = "APPROVED";
+        } else if (status === "CORRECTION_REQUIRED") {
+          painterUser.kycStatus = "CORRECTION_REQUIRED";
+        } else if (status === "REJECTED") {
+          painterUser.status = "BLOCKED";
+          painterUser.kycStatus = "REJECTED";
+        }
+
+        await painterUser.save();
+
+        await PainterProfile.findOneAndUpdate(
+          { painterId: painterUser._id },
+          {
+            kycStatus:
+              status === "APPROVED"
+                ? "Verified"
+                : status === "REJECTED"
+                  ? "Rejected"
+                  : "Pending",
+          }
+        );
+
+        await PainterBankDetails.findOneAndUpdate(
+          { painterId: painterUser._id },
+          {
+            verificationStatus:
+              status === "APPROVED"
+                ? "Verified"
+                : status === "REJECTED"
+                  ? "Rejected"
+                  : "Pending",
+          }
+        );
+      }
     }
 
     registration.status = status;
@@ -485,7 +567,7 @@ exports.reviewPainterRegistration = async (req, res) => {
         status === "KYC_VERIFIED"
           ? "Painter KYC verified successfully."
           : status === "APPROVED"
-          ? "Painter registration approved. Account remains inactive."
+          ? "Painter registration and KYC approved. Account is active."
           : status === "REJECTED"
           ? "Painter registration rejected."
           : "Painter registration marked for correction.",

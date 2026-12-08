@@ -10,6 +10,7 @@ const {
 
 const {
   createDailyCashReport,
+  getDailyCashReportOptions,
   getDailyCashReports,
   getDailyCashReportById,
   updateDailyCashReport,
@@ -38,6 +39,18 @@ router.post(
 // ==========================================
 // GET ALL
 // ==========================================
+
+router.get(
+  "/options",
+  authMiddleware,
+  roleMiddleware(
+    "SUPER_ADMIN",
+    "DIRECTOR",
+    "MANAGER",
+    "ACCOUNTANT"
+  ),
+  getDailyCashReportOptions
+);
 
 router.get(
   "/",

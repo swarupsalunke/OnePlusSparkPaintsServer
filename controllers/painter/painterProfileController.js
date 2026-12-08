@@ -1,4 +1,5 @@
 const PainterProfile = require("../../models/painter/PainterProfile");
+const User = require("../../models/superadmin/User");
 
 const getMyProfile = async (req, res) => {
   try {
@@ -15,9 +16,20 @@ const getMyProfile = async (req, res) => {
       });
     }
 
+    const user = await User.findById(painterId)
+      .select("status kycStatus kycRemarks")
+      .lean();
+
+    const kycStatus = user?.kycStatus || "NOT_SUBMITTED";
+    const profileData = profile.toObject();
+    profileData.kycStatus = kycStatus;
+    profileData.accountStatus = user?.status || "ACTIVE";
+    profileData.kycRemarks = user?.kycRemarks || "";
+    profileData.payoutEligible = kycStatus === "APPROVED";
+
     res.status(200).json({
       success: true,
-      data: profile,
+      data: profileData,
     });
   } catch (error) {
     console.error("Get Painter Profile Error:", error);

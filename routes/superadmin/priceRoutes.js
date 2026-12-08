@@ -14,6 +14,9 @@ const {
   getPriceStats,
   bulkCreatePrices,
   getPriceById,
+  submitPrice,
+  withdrawPrice,
+  getEffectivePrice,
 } = require("../../controllers/superadmin/priceController");
 
 const authMiddleware = require("../../middleware/authMiddleware");
@@ -35,7 +38,10 @@ router.get(
     "DIRECTOR",
     "MANAGER",
     "ACCOUNTANT",
-    "SALES_EXECUTIVE"
+    "ACCOUNT_MANAGER",
+    "SALES_EXECUTIVE",
+    "DEALER",
+    "PAINTER"
   ),
   getPriceProducts
 );
@@ -52,6 +58,22 @@ router.get(
     "MANAGER"
   ),
   getPriceStats
+);
+
+router.get(
+  "/effective",
+  authMiddleware,
+  roleMiddleware(
+    "SUPER_ADMIN",
+    "DIRECTOR",
+    "MANAGER",
+    "ACCOUNTANT",
+    "ACCOUNT_MANAGER",
+    "SALES_EXECUTIVE",
+    "DEALER",
+    "PAINTER"
+  ),
+  getEffectivePrice
 );
 
 
@@ -176,6 +198,20 @@ router.put(
     "DIRECTOR"
   ),
   rejectPrice
+);
+
+router.put(
+  "/:id/submit",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
+  submitPrice
+);
+
+router.put(
+  "/:id/withdraw",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
+  withdrawPrice
 );
 
 

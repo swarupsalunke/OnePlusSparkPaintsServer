@@ -1,4 +1,10 @@
 const DailyCashReport = require("../../models/superadmin/DailyCashReport");
+const Branch = require("../../models/superadmin/Branch");
+const User = require("../../models/superadmin/User");
+const Employee = require("../../models/superadmin/employeeModel");
+const mongoose = require("mongoose");
+
+const authorizedCashierRoles = ["STORE_CASHIER", "STORE_MANAGER", "MANAGER"];
 
 // ==========================================
 // HELPER FUNCTIONS
@@ -39,10 +45,7 @@ const getPurchasePaidAmount = (item) => {
   ).toUpperCase();
 
   if (paymentStatus === "CASH_PAID") {
-    return item.paidAmount !== undefined &&
-      item.paidAmount !== null
-      ? toNumber(item.paidAmount)
-      : toNumber(item.amount);
+    return toNumber(item.amount);
   }
 
   if (paymentStatus === "PARTIAL") {
@@ -321,6 +324,165 @@ const getPreviousApprovedClosing = async ({
   return previousReport;
 };
 
+const getDailyCashReportOptions = async (req, res) => {
+  try {
+    const [branchRecords, existingBranches, cashiers, employees, reportStores] =
+      await Promise.all([
+        Branch.find().select("branchName storeName").sort({ branchName: 1 }).lean(),
+        User.distinct("branch", { branch: { $nin: ["", null] } }),
+        User.find({
+          role: { $in: authorizedCashierRoles },
+          status: "ACTIVE",
+        })
+          .select("_id name userId branch role")
+          .sort({ name: 1 })
+          .lean(),
+        Employee.find({ status: "ACTIVE" })
+          .select("_id employeeId name department designation")
+          .sort({ name: 1 })
+          .lean(),
+        DailyCashReport.aggregate([
+          {
+            $group: {
+              _id: { branch: "$branch", storeName: "$storeName" },
+            },
+          },
+        ]),
+      ]);
+
+    const branches = new Map();
+    branchRecords.forEach((branch) => {
+      branches.set(branch.branchName.trim().toLowerCase(), {
+        branchName: branch.branchName,
+        storeName: branch.storeName || branch.branchName,
+      });
+    });
+    existingBranches.forEach((branchName) => {
+      if (typeof branchName !== "string" || !branchName.trim()) return;
+      const key = branchName.trim().toLowerCase();
+      if (!branches.has(key)) {
+        branches.set(key, {
+          branchName: branchName.trim(),
+          storeName: branchName.trim(),
+        });
+      }
+    });
+    reportStores.forEach(({ _id }) => {
+      const branchName = _id?.branch;
+      if (typeof branchName !== "string" || !branchName.trim()) return;
+      const key = branchName.trim().toLowerCase();
+      if (!branches.has(key)) {
+        branches.set(key, {
+          branchName: branchName.trim(),
+          storeName: branchName.trim(),
+        });
+      }
+    });
+
+    const storesByBranch = {};
+    for (const { branchName, storeName } of branches.values()) {
+      const historicStores = reportStores
+        .filter((report) => report._id?.branch === branchName)
+        .map((report) => report._id?.storeName)
+        .filter(Boolean);
+      storesByBranch[branchName] = Array.from(
+        new Set([storeName, ...historicStores].filter(Boolean))
+      ).sort((a, b) => a.localeCompare(b));
+    }
+
+    let previousClosing = null;
+    const { branch, storeName, reportDate, reportTime } = req.query;
+    if (branch && storeName && reportDate && reportTime) {
+      const previousReport = await getPreviousApprovedClosing({
+        branch,
+        storeName,
+        reportDate: new Date(reportDate),
+        reportTime,
+      });
+      if (previousReport) {
+        previousClosing = {
+          amount: previousReport.closingBalance,
+          reportId: previousReport._id,
+        };
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      branches: Array.from(branches.values()).sort((a, b) =>
+        a.branchName.localeCompare(b.branchName)
+      ),
+      storesByBranch,
+      cashiers,
+      employees,
+      previousClosing,
+    });
+  } catch (error) {
+    console.error("Get daily cash report options error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch daily cash report options",
+    });
+  }
+};
+
+const validateReportSelection = async ({ branch, storeName, cashierId }) => {
+  if (!mongoose.Types.ObjectId.isValid(cashierId)) {
+    return { error: "Select an authorized cashier." };
+  }
+
+  const cashier = await User.findOne({
+    _id: cashierId,
+    role: { $in: authorizedCashierRoles },
+    status: "ACTIVE",
+    branch,
+  }).select("_id name");
+
+  if (!cashier) {
+    return {
+      error: "The selected cashier is not an active authorized employee for this branch.",
+    };
+  }
+
+  const [branchRecord, existingStores] = await Promise.all([
+    Branch.findOne({ branchName: branch }).select("storeName").lean(),
+    DailyCashReport.distinct("storeName", { branch }),
+  ]);
+  const validStores = new Set(
+    [branchRecord?.storeName || branch, ...existingStores]
+      .filter(Boolean)
+  );
+  if (!validStores.has(storeName)) {
+    return { error: "Select a registered store for this branch." };
+  }
+
+  return { cashier };
+};
+
+const resolveAdvanceEmployees = async (advanceSalary = []) => {
+  const rows = advanceSalary || [];
+  if (!rows.length) return { advanceSalary: rows };
+  const ids = rows.map((item) => item.employeeId);
+  if (ids.some((id) => !mongoose.Types.ObjectId.isValid(id))) {
+    return { error: "Select an active employee for each salary advance." };
+  }
+  const employees = await Employee.find({
+    _id: { $in: ids },
+    status: "ACTIVE",
+  }).select("_id name");
+  if (employees.length !== new Set(ids.map(String)).size) {
+    return { error: "One or more selected salary-advance employees are inactive or unavailable." };
+  }
+  const byId = new Map(employees.map((employee) => [String(employee._id), employee]));
+  return {
+    advanceSalary: rows.map((item) => ({
+      ...item,
+      employeeId: byId.get(String(item.employeeId))._id,
+      employeeName: byId.get(String(item.employeeId)).name,
+    })),
+  };
+};
+
 // ==========================================
 // CREATE DAILY CASH REPORT
 // ==========================================
@@ -333,6 +495,7 @@ const createDailyCashReport = async (req, res) => {
       shift,
       branch,
       storeName,
+      cashierId,
       cashierName,
       openingCashBalance,
     } = req.body;
@@ -343,11 +506,30 @@ const createDailyCashReport = async (req, res) => {
       !shift ||
       !branch ||
       !storeName ||
-      !cashierName
+      !cashierId
     ) {
       return res.status(400).json({
         success: false,
         message: "Please provide all required report information",
+      });
+    }
+
+    const selection = await validateReportSelection({
+      branch,
+      storeName,
+      cashierId,
+    });
+    if (selection.error) {
+      return res.status(400).json({
+        success: false,
+        message: selection.error,
+      });
+    }
+    const employeeSelection = await resolveAdvanceEmployees(req.body.advanceSalary);
+    if (employeeSelection.error) {
+      return res.status(400).json({
+        success: false,
+        message: employeeSelection.error,
       });
     }
 
@@ -370,6 +552,9 @@ const createDailyCashReport = async (req, res) => {
 
     const reportData = {
       ...req.body,
+      cashierId: selection.cashier._id,
+      cashierName: selection.cashier.name,
+      advanceSalary: employeeSelection.advanceSalary,
       openingCashBalance: finalOpeningCash,
       openingBalanceSource: finalOpeningBalanceSource,
       openingBalanceStatus,
@@ -548,6 +733,35 @@ const updateDailyCashReport = async (req, res) => {
     const updateData = {
       ...req.body,
     };
+
+    const nextBranch = updateData.branch || existingReport.branch;
+    const nextStoreName = updateData.storeName || existingReport.storeName;
+    const nextCashierId = updateData.cashierId || existingReport.cashierId;
+    if (updateData.branch || updateData.storeName || updateData.cashierId) {
+      const selection = await validateReportSelection({
+        branch: nextBranch,
+        storeName: nextStoreName,
+        cashierId: nextCashierId,
+      });
+      if (selection.error) {
+        return res.status(400).json({
+          success: false,
+          message: selection.error,
+        });
+      }
+      updateData.cashierId = selection.cashier._id;
+      updateData.cashierName = selection.cashier.name;
+    }
+    if (updateData.advanceSalary) {
+      const employeeSelection = await resolveAdvanceEmployees(updateData.advanceSalary);
+      if (employeeSelection.error) {
+        return res.status(400).json({
+          success: false,
+          message: employeeSelection.error,
+        });
+      }
+      updateData.advanceSalary = employeeSelection.advanceSalary;
+    }
 
     // PROTECT APPROVAL FIELDS
 
@@ -992,12 +1206,14 @@ const rejectDailyCashReport = async (req, res) => {
 
 module.exports = {
   createDailyCashReport,
+  getDailyCashReportOptions,
   getDailyCashReports,
   getDailyCashReportById,
   updateDailyCashReport,
   deleteDailyCashReport,
   approveDailyCashReport,
   rejectDailyCashReport,
+  calculateReportTotals,
   approveOpeningBalance,
   rejectOpeningBalance,
   resubmitOpeningBalance,

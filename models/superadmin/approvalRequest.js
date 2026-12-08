@@ -20,6 +20,7 @@ const approvalRequestSchema = new mongoose.Schema(
         "KYC Approval",
         "Product Price Revision",
         "Scheme Approval",
+        "Quotation Terms",
       ],
       required: true,
     },

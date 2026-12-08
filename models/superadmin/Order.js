@@ -105,6 +105,30 @@ const orderSchema = new mongoose.Schema(
       ],
       default: "Pending",
     },
+    quotationTerms: {
+      type: {
+        paymentTerms: { type: String, default: "", trim: true },
+        deliveryTerms: { type: String, default: "", trim: true },
+        validityDays: { type: Number, default: 0, min: 0 },
+        reviewStatus: {
+          type: String,
+          enum: ["Draft", "Under Review", "Approved", "Rejected"],
+          default: "Draft",
+        },
+        approvedBy: { type: String, default: "", trim: true },
+        approvedAt: { type: Date, default: null },
+        notes: { type: String, default: "", trim: true },
+      },
+      default: () => ({
+        paymentTerms: "",
+        deliveryTerms: "",
+        validityDays: 0,
+        reviewStatus: "Draft",
+        approvedBy: "",
+        approvedAt: null,
+        notes: "",
+      }),
+    },
   },
 
   {

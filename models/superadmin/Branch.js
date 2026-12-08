@@ -7,6 +7,11 @@ const branchSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    storeName: {
+      type: String,
+      trim: true,
+      default: "",
+    },
     normalizedName: {
       type: String,
       required: true,

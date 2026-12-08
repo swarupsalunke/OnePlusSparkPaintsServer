@@ -5,6 +5,62 @@ const PRICE_LIST_TYPES = new Set([
   "SEASONAL",
   "PROMOTIONAL",
 ]);
+const Product = require("../../models/superadmin/Product");
+const User = require("../../models/superadmin/User");
+
+const roundMoney = (value) =>
+  Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+
+const calculatePrice = ({
+  listRate,
+  taxBasis,
+  gstPercent,
+  discountPercent,
+  discountAmount,
+  fixedPrice,
+}) => {
+  const rate = Number(listRate);
+  const gst = Number(gstPercent || 0);
+  let discount = discountAmount !== undefined && discountAmount !== null && discountAmount !== ""
+    ? Number(discountAmount)
+    : rate * (Number(discountPercent || 0) / 100);
+  if (fixedPrice !== undefined && fixedPrice !== null && fixedPrice !== "") {
+    const fixed = Number(fixedPrice);
+    discount = Math.max(0, rate - fixed);
+  }
+  discount = roundMoney(Math.min(Math.max(discount, 0), rate));
+  const discountPercentValue = rate > 0 ? roundMoney((discount / rate) * 100) : 0;
+  const netTaxableRate = taxBasis === "GST_INCLUSIVE"
+    ? roundMoney((rate - discount) / (1 + gst / 100))
+    : roundMoney(rate - discount);
+  const gstAmount = taxBasis === "GST_INCLUSIVE"
+    ? roundMoney((rate - discount) - netTaxableRate)
+    : roundMoney(netTaxableRate * gst / 100);
+  const finalPayable = taxBasis === "GST_INCLUSIVE"
+    ? roundMoney(rate - discount)
+    : roundMoney(netTaxableRate + gstAmount);
+
+  return {
+    discountAmount: discount,
+    discountPercent: discountPercentValue,
+    netTaxableRate,
+    gstAmount,
+    finalPayable,
+  };
+};
+
+const deriveEffectiveStatus = (price, now = new Date()) => {
+  if (price.withdrawnAt) return "WITHDRAWN";
+  if (price.approvalStatus !== "APPROVED") return null;
+  const from = price.effectiveFrom || price.effectiveDate;
+  const to = price.effectiveTo || null;
+  if (to && now > new Date(to)) return "EXPIRED";
+  if (from && now < new Date(from)) return "SCHEDULED";
+  return "EFFECTIVE";
+};
+
+const getCurrentUserId = (req) =>
+  req.user?.id || req.user?._id || null;
 
 const normalizePriceListTypes = (value) =>
   Array.isArray(value) ? value : value ? [value] : [];
@@ -89,10 +145,24 @@ const getPriceProducts = async (req, res) => {
       })
       .lean();
 
+    const restrictedRoles = new Set([
+      "SUPER_ADMIN",
+      "DIRECTOR",
+      "MANAGER",
+      "ACCOUNTANT",
+      "ACCOUNT_MANAGER",
+    ]);
+    const canSeeCost = restrictedRoles.has(req.user?.role);
+    const visiblePrices = prices.map((price) => ({
+      ...price,
+      effectiveStatus: deriveEffectiveStatus(price),
+      ...(canSeeCost ? {} : { costRate: undefined, marginAmount: undefined, marginPercent: undefined }),
+    }));
+
     res.status(200).json({
       success: true,
-      count: prices.length,
-      products: prices,
+      count: visiblePrices.length,
+      products: visiblePrices,
     });
   } catch (error) {
     console.error("Get price products error:", error);
@@ -111,6 +181,22 @@ const getPriceProducts = async (req, res) => {
 const createPrice = async (req, res) => {
   try {
     const {
+      listName,
+      listCode,
+      company,
+      priceType,
+      customerScope,
+      customerGroup,
+      customerIds,
+      locationScope,
+      locations,
+      effectiveFrom,
+      effectiveTo,
+      revisionReason,
+      copyFromId,
+      productId,
+      tallyStockItemId,
+      baseVariant,
       productName,
       sku,
       barcode,
@@ -120,23 +206,32 @@ const createPrice = async (req, res) => {
       priceListType,
       customerId,
       basePrice,
+      packMrp,
+      listRate,
+      taxBasis,
       gstPercent,
       discountPercent,
+      discountAmount,
+      fixedPrice,
       discountPrice,
       effectiveDate,
+      action,
     } = req.body;
     const priceListTypes = normalizePriceListTypes(priceListType);
+    const requestedAction = action === "SUBMIT" ? "PENDING" : "DRAFT";
 
     if (
+      !listName ||
+      !company ||
+      !revisionReason ||
+      (!priceType && priceListTypes.length === 0) ||
+      (!effectiveFrom && !effectiveDate) ||
       !productName ||
       !sku ||
       !category ||
       !brand ||
       !packingSize ||
-      basePrice === undefined ||
-      discountPercent === undefined ||
-      discountPrice === undefined ||
-      !effectiveDate
+      (listRate === undefined && basePrice === undefined)
     ) {
       return res.status(400).json({
         success: false,
@@ -151,7 +246,62 @@ const createPrice = async (req, res) => {
       });
     }
 
+    if (customerScope === "SELECTED_CUSTOMERS" && (!Array.isArray(customerIds) || customerIds.length === 0)) {
+      return res.status(400).json({ success: false, message: "Selected customer scope requires at least one customer" });
+    }
+
+    const resolvedListCode = listCode || `PL-${Date.now().toString().slice(-8)}`;
+    const existingCode = await Price.findOne({ listCode: resolvedListCode });
+    if (existingCode) {
+      return res.status(409).json({ success: false, message: "Price list code already exists" });
+    }
+
+    const mrp = Number(packMrp ?? basePrice);
+    const rate = Number(listRate ?? basePrice);
+    const gst = Number(gstPercent || 0);
+    if (!Number.isFinite(rate) || rate < 0 || !Number.isFinite(gst) || gst < 0 || gst > 100) {
+      return res.status(400).json({ success: false, message: "Invalid list rate or GST rate" });
+    }
+    const calculation = calculatePrice({
+      listRate: rate,
+      taxBasis: taxBasis || "GST_EXCLUSIVE",
+      gstPercent: gst,
+      discountPercent,
+      discountAmount,
+      fixedPrice,
+    });
+
+    if (fixedPrice !== undefined && fixedPrice !== null && fixedPrice !== "") {
+      if (Number(fixedPrice) < 0 || Number(fixedPrice) > rate) {
+        return res.status(400).json({ success: false, message: "Fixed final rate must be between zero and the list rate" });
+      }
+    }
+
+    let sourceRevision = null;
+    if (copyFromId) {
+      sourceRevision = await Price.findById(copyFromId);
+      if (!sourceRevision) {
+        return res.status(400).json({ success: false, message: "Source price list not found" });
+      }
+    }
+
     const price = await Price.create({
+      listName,
+      listCode: resolvedListCode,
+      company,
+      priceType: priceType || priceListTypes[0],
+      customerScope: customerScope || "ALL_ELIGIBLE",
+      customerGroup: customerGroup || "",
+      customerIds: Array.isArray(customerIds) ? customerIds : [],
+      locationScope: locationScope || "ALL_LOCATIONS",
+      locations: Array.isArray(locations) ? locations : [],
+      effectiveFrom: effectiveFrom ? new Date(effectiveFrom) : new Date(effectiveDate),
+      effectiveTo: effectiveTo ? new Date(effectiveTo) : null,
+      revisionReason,
+      parentListId: sourceRevision?._id || null,
+      productId: productId || null,
+      tallyStockItemId: tallyStockItemId || "",
+      baseVariant: baseVariant || "",
       productName,
       sku,
       barcode: barcode || "",
@@ -159,17 +309,36 @@ const createPrice = async (req, res) => {
       brand,
       packingSize,
       priceListType: priceListTypes,
+      packMrp: mrp,
+      listRate: rate,
+      taxBasis: taxBasis || "GST_EXCLUSIVE",
+      discountAmount: calculation.discountAmount,
+      netTaxableRate: calculation.netTaxableRate,
+      gstAmount: calculation.gstAmount,
+      finalPayable: calculation.finalPayable,
+      fixedPriceMode: fixedPrice !== undefined && fixedPrice !== null && fixedPrice !== "",
+      costRate: req.body.costRate !== undefined ? Number(req.body.costRate) : null,
       customerId: customerId || null,
-      basePrice,
-      gstPercent: gstPercent || 0,
-      discountPercent,
-      discountPrice,
-      effectiveDate,
-      approvalStatus: "PENDING",
+      basePrice: mrp,
+      gstPercent: gst,
+      discountPercent: calculation.discountPercent,
+      discountPrice: calculation.finalPayable,
+      effectiveDate: effectiveFrom ? new Date(effectiveFrom) : new Date(effectiveDate),
+      approvalStatus: requestedAction,
+      effectiveStatus: null,
+      submittedAt: requestedAction === "PENDING" ? new Date() : null,
       createdBy:
-        req.user?.id ||
-        req.user?._id ||
-        null,
+        getCurrentUserId(req),
+      revisionHistory: [{
+        action: requestedAction === "PENDING" ? "SUBMITTED" : "CREATED",
+        oldRate: null,
+        newRate: calculation.finalPayable,
+        changePercent: 0,
+        validityFrom: effectiveFrom ? new Date(effectiveFrom) : new Date(effectiveDate),
+        validityTo: effectiveTo ? new Date(effectiveTo) : null,
+        maker: getCurrentUserId(req),
+        reason: revisionReason,
+      }],
     });
 
     res.status(201).json({
@@ -193,6 +362,21 @@ const updatePrice = async (req, res) => {
     const { id } = req.params;
 
     const {
+      listName,
+      listCode,
+      company,
+      priceType,
+      customerScope,
+      customerGroup,
+      customerIds,
+      locationScope,
+      locations,
+      effectiveFrom,
+      effectiveTo,
+      revisionReason,
+      productId,
+      tallyStockItemId,
+      baseVariant,
       productName,
       sku,
       barcode,
@@ -202,10 +386,16 @@ const updatePrice = async (req, res) => {
       priceListType,
       customerId,
       basePrice,
+      packMrp,
+      listRate,
+      taxBasis,
       gstPercent,
       discountPercent,
+      discountAmount,
+      fixedPrice,
       discountPrice,
       effectiveDate,
+      action,
     } = req.body;
     const priceListTypes = normalizePriceListTypes(priceListType);
 
@@ -215,6 +405,13 @@ const updatePrice = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "Price list not found",
+      });
+    }
+
+    if (price.approvalStatus === "APPROVED") {
+      return res.status(409).json({
+        success: false,
+        message: "Approved price lists cannot be edited directly. Create a revision instead.",
       });
     }
 
@@ -231,19 +428,53 @@ const updatePrice = async (req, res) => {
     price.category = category;
     price.brand = brand;
     price.packingSize = packingSize;
+    price.listName = listName || price.listName;
+    price.listCode = listCode || price.listCode;
+    price.company = company || price.company;
+    price.priceType = priceType || priceListTypes[0];
+    price.customerScope = customerScope || "ALL_ELIGIBLE";
+    price.customerGroup = customerGroup || "";
+    price.customerIds = Array.isArray(customerIds) ? customerIds : [];
+    price.locationScope = locationScope || "ALL_LOCATIONS";
+    price.locations = Array.isArray(locations) ? locations : [];
+    price.effectiveFrom = effectiveFrom ? new Date(effectiveFrom) : new Date(effectiveDate);
+    price.effectiveTo = effectiveTo ? new Date(effectiveTo) : null;
+    price.revisionReason = revisionReason || price.revisionReason;
+    price.productId = productId || price.productId;
+    price.tallyStockItemId = tallyStockItemId || "";
+    price.baseVariant = baseVariant || "";
     price.priceListType = priceListTypes;
     price.customerId = customerId || null;
-    price.basePrice = basePrice;
-    price.gstPercent = gstPercent || 0;
-    price.discountPercent = discountPercent;
-    price.discountPrice = discountPrice;
-    price.effectiveDate = effectiveDate;
+    const rate = Number(listRate ?? basePrice);
+    const gst = Number(gstPercent || 0);
+    const calculation = calculatePrice({
+      listRate: rate,
+      taxBasis: taxBasis || "GST_EXCLUSIVE",
+      gstPercent: gst,
+      discountPercent,
+      discountAmount,
+      fixedPrice,
+    });
+    price.packMrp = Number(packMrp ?? basePrice);
+    price.basePrice = Number(packMrp ?? basePrice);
+    price.listRate = rate;
+    price.taxBasis = taxBasis || "GST_EXCLUSIVE";
+    price.gstPercent = gst;
+    price.discountPercent = calculation.discountPercent;
+    price.discountAmount = calculation.discountAmount;
+    price.netTaxableRate = calculation.netTaxableRate;
+    price.gstAmount = calculation.gstAmount;
+    price.finalPayable = calculation.finalPayable;
+    price.fixedPriceMode = fixedPrice !== undefined && fixedPrice !== null && fixedPrice !== "";
+    price.discountPrice = calculation.finalPayable;
+    price.effectiveDate = effectiveFrom ? new Date(effectiveFrom) : new Date(effectiveDate);
 
     // Updated price needs approval again
-    price.approvalStatus = "PENDING";
+    price.approvalStatus = action === "SUBMIT" ? "PENDING" : "DRAFT";
     price.approvedBy = null;
     price.approvedAt = null;
     price.rejectionReason = "";
+    price.submittedAt = action === "SUBMIT" ? new Date() : null;
 
     await price.save();
 
@@ -281,6 +512,13 @@ const getPriceById = async (req, res) => {
       });
     }
 
+    const restrictedRoles = new Set(["SUPER_ADMIN", "DIRECTOR", "MANAGER", "ACCOUNTANT", "ACCOUNT_MANAGER"]);
+    if (!restrictedRoles.has(req.user?.role)) {
+      price.costRate = undefined;
+      price.marginAmount = undefined;
+      price.marginPercent = undefined;
+    }
+
     res.status(200).json({
       success: true,
       price,
@@ -310,6 +548,13 @@ const deletePrice = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "Price list not found",
+      });
+    }
+
+    if (price.approvalStatus === "APPROVED") {
+      return res.status(409).json({
+        success: false,
+        message: "Approved price lists must be withdrawn rather than deleted.",
       });
     }
 
@@ -393,14 +638,30 @@ const approvePrice = async (req, res) => {
       });
     }
 
+    const checkerId = getCurrentUserId(req);
+    if (price.createdBy && checkerId && String(price.createdBy) === String(checkerId)) {
+      return res.status(403).json({
+        success: false,
+        message: "Maker cannot approve their own price revision.",
+      });
+    }
+
     price.approvalStatus = "APPROVED";
 
-    price.approvedBy =
-      req.user?.id ||
-      req.user?._id ||
-      null;
+    price.approvedBy = checkerId;
 
     price.approvedAt = new Date();
+    price.effectiveStatus = deriveEffectiveStatus(price);
+    price.revisionHistory.push({
+      action: "APPROVED",
+      oldRate: null,
+      newRate: price.finalPayable,
+      validityFrom: price.effectiveFrom || price.effectiveDate,
+      validityTo: price.effectiveTo || null,
+      maker: price.createdBy,
+      checker: checkerId,
+      reason: price.revisionReason,
+    });
 
     await price.save();
 
@@ -534,68 +795,45 @@ const getPriceHistory = async (req, res) => {
 
 const getPriceStats = async (req, res) => {
   try {
-    const totalProducts = await Price.distinct("sku", {
-      approvalStatus: "APPROVED",
-    });
-
-    const priceListResult = await Price.distinct(
-      "priceListType",
-      {
-        approvalStatus: "APPROVED",
-      }
-    );
-
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
-
-    const updatedToday = await Price.countDocuments({
-      approvalStatus: "APPROVED",
-      approvedAt: {
-        $gte: startOfDay,
-      },
-    });
-
-    const startOfMonth = new Date();
-    startOfMonth.setDate(1);
-    startOfMonth.setHours(0, 0, 0, 0);
-
-    const priceChanges = await Price.countDocuments({
-      approvalStatus: "APPROVED",
-      approvedAt: {
-        $gte: startOfMonth,
-      },
-    });
-
-    const discountResult = await Price.aggregate([
-      {
-        $match: {
+    const now = new Date();
+    const [totalProducts, pricedSkuRows, effectivePriceListCount, pendingApprovals, scheduledRevisions, expiringOffers, draftCount] =
+      await Promise.all([
+        Product.countDocuments({ status: "ACTIVE" }),
+        Price.distinct("sku", { approvalStatus: "APPROVED", withdrawnAt: null }),
+        Price.countDocuments({
           approvalStatus: "APPROVED",
-        },
-      },
-      {
-        $group: {
-          _id: null,
-          averageDiscount: {
-            $avg: "$discountPercent",
-          },
-        },
-      },
-    ]);
-
-    const averageDiscount = discountResult.length
-      ? Number(
-        discountResult[0].averageDiscount
-      ).toFixed(1)
-      : 0;
+          withdrawnAt: null,
+          $and: [
+            { $or: [{ effectiveFrom: { $lte: now } }, { effectiveDate: { $lte: now } }] },
+            { $or: [{ effectiveTo: null }, { effectiveTo: { $exists: false } }, { effectiveTo: { $gte: now } }] },
+          ],
+        }),
+        Price.countDocuments({ approvalStatus: "PENDING" }),
+        Price.countDocuments({
+          approvalStatus: "APPROVED",
+          withdrawnAt: null,
+          $or: [{ effectiveFrom: { $gt: now } }, { effectiveDate: { $gt: now } }],
+        }),
+        Price.countDocuments({
+          approvalStatus: "APPROVED",
+          withdrawnAt: null,
+          effectiveTo: { $gte: now, $lte: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000) },
+        }),
+        Price.countDocuments({ approvalStatus: "DRAFT" }),
+      ]);
+    const missingPrices = Math.max(0, totalProducts - pricedSkuRows.length);
 
     res.status(200).json({
       success: true,
       stats: {
-        totalProducts: totalProducts.length,
-        priceLists: priceListResult.length,
-        updatedToday,
-        priceChanges,
-        averageDiscount,
+        totalProducts,
+        pricedProducts: pricedSkuRows.length,
+        missingPrices,
+        effectivePriceLists: effectivePriceListCount,
+        pendingApprovals,
+        scheduledRevisions,
+        expiringOffers,
+        draftCount,
       },
     });
   } catch (error) {
@@ -624,22 +862,63 @@ const bulkCreatePrices = async (req, res) => {
       });
     }
 
-    const formattedPrices = prices.map((item) => ({
-      product: item.product,
-      priceListType: normalizePriceListTypes(item.priceListType),
-      customerId: item.customerId || null,
-      basePrice: item.basePrice,
-      gstPercent: item.gstPercent || 0,
-      discountPercent:
-        item.discountPercent || 0,
-      discountPrice: item.discountPrice,
-      effectiveDate: item.effectiveDate,
-      approvalStatus: "PENDING",
-      createdBy:
-        req.user?.id ||
-        req.user?._id ||
-        null,
-    }));
+    const formattedPrices = [];
+    for (const item of prices) {
+      const types = normalizePriceListTypes(item.priceListType);
+      const rate = Number(item.listRate ?? item.basePrice);
+      const gst = Number(item.gstPercent || 0);
+      if (!item.productName || !item.sku || !item.category || !item.brand || !item.packingSize ||
+          !Number.isFinite(rate) || rate < 0 || !Number.isFinite(gst) || gst < 0 || gst > 100 ||
+          !item.effectiveDate || !hasValidPriceListTypes(types)) {
+        return res.status(400).json({ success: false, message: "Bulk import contains invalid price records" });
+      }
+      const calculation = calculatePrice({
+        listRate: rate,
+        taxBasis: item.taxBasis || "GST_EXCLUSIVE",
+        gstPercent: gst,
+        discountPercent: item.discountPercent,
+        discountAmount: item.discountAmount,
+        fixedPrice: item.fixedPrice,
+      });
+      formattedPrices.push({
+        listName: item.listName || "Bulk Price Draft",
+        listCode: item.listCode || `PL-B-${Date.now()}-${formattedPrices.length}`,
+        company: item.company || "",
+        priceType: types[0],
+        customerScope: item.customerScope || "ALL_ELIGIBLE",
+        customerIds: Array.isArray(item.customerIds) ? item.customerIds : [],
+        locationScope: item.locationScope || "ALL_LOCATIONS",
+        locations: Array.isArray(item.locations) ? item.locations : [],
+        effectiveFrom: new Date(item.effectiveDate),
+        effectiveTo: item.effectiveTo ? new Date(item.effectiveTo) : null,
+        revisionReason: item.revisionReason || "Bulk pricing revision",
+        productId: item.productId || null,
+        tallyStockItemId: item.tallyStockItemId || "",
+        baseVariant: item.baseVariant || "",
+        productName: item.productName,
+        sku: item.sku,
+        barcode: item.barcode || "",
+        category: item.category,
+        brand: item.brand,
+        packingSize: item.packingSize,
+        priceListType: types,
+        customerId: item.customerId || null,
+        packMrp: Number(item.packMrp ?? item.basePrice),
+        basePrice: Number(item.packMrp ?? item.basePrice),
+        listRate: rate,
+        taxBasis: item.taxBasis || "GST_EXCLUSIVE",
+        gstPercent: gst,
+        discountPercent: calculation.discountPercent,
+        discountAmount: calculation.discountAmount,
+        netTaxableRate: calculation.netTaxableRate,
+        gstAmount: calculation.gstAmount,
+        finalPayable: calculation.finalPayable,
+        discountPrice: calculation.finalPayable,
+        effectiveDate: new Date(item.effectiveDate),
+        approvalStatus: "DRAFT",
+        createdBy: getCurrentUserId(req),
+      });
+    }
 
     const createdPrices =
       await Price.insertMany(
@@ -667,6 +946,104 @@ const bulkCreatePrices = async (req, res) => {
 };
 
 
+const submitPrice = async (req, res) => {
+  try {
+    const price = await Price.findById(req.params.id);
+    if (!price) return res.status(404).json({ success: false, message: "Price list not found" });
+    if (price.approvalStatus !== "DRAFT") {
+      return res.status(400).json({ success: false, message: "Only draft price lists can be submitted" });
+    }
+    price.approvalStatus = "PENDING";
+    price.submittedAt = new Date();
+    price.revisionHistory.push({
+      action: "SUBMITTED",
+      oldRate: null,
+      newRate: price.finalPayable,
+      validityFrom: price.effectiveFrom || price.effectiveDate,
+      validityTo: price.effectiveTo || null,
+      maker: getCurrentUserId(req),
+      reason: price.revisionReason,
+    });
+    await price.save();
+    res.status(200).json({ success: true, message: "Price list submitted for approval", price });
+  } catch (error) {
+    console.error("Submit price error:", error);
+    res.status(500).json({ success: false, message: "Failed to submit price list" });
+  }
+};
+
+const withdrawPrice = async (req, res) => {
+  try {
+    const price = await Price.findById(req.params.id);
+    if (!price) return res.status(404).json({ success: false, message: "Price list not found" });
+    if (price.approvalStatus !== "APPROVED") {
+      return res.status(400).json({ success: false, message: "Only approved price lists can be withdrawn" });
+    }
+    price.withdrawnAt = new Date();
+    price.effectiveStatus = "WITHDRAWN";
+    price.revisionHistory.push({
+      action: "WITHDRAWN",
+      oldRate: price.finalPayable,
+      newRate: null,
+      validityFrom: price.effectiveFrom || price.effectiveDate,
+      validityTo: price.effectiveTo || null,
+      maker: getCurrentUserId(req),
+      reason: req.body.reason || "Withdrawn by authorised user",
+    });
+    await price.save();
+    res.status(200).json({ success: true, message: "Price list withdrawn", price });
+  } catch (error) {
+    console.error("Withdraw price error:", error);
+    res.status(500).json({ success: false, message: "Failed to withdraw price list" });
+  }
+};
+
+const getEffectivePrice = async (req, res) => {
+  try {
+    const { productId, sku, customerId, location, priceType } = req.query;
+    if (!productId && !sku) {
+      return res.status(400).json({ success: false, message: "Product ID or SKU is required" });
+    }
+    const filter = {
+      approvalStatus: "APPROVED",
+      withdrawnAt: null,
+      $and: [
+        { $or: [{ effectiveFrom: { $lte: new Date() } }, { effectiveDate: { $lte: new Date() } }] },
+        { $or: [{ effectiveTo: null }, { effectiveTo: { $exists: false } }, { effectiveTo: { $gte: new Date() } }] },
+      ],
+    };
+    if (productId) filter.productId = productId;
+    if (sku) filter.sku = sku;
+    if (priceType) filter.priceListType = priceType;
+
+    const candidates = await Price.find(filter).sort({ effectiveFrom: -1, effectiveDate: -1 });
+    const eligible = candidates.filter((item) => {
+      if (item.customerScope === "SELECTED_CUSTOMERS") {
+        return customerId && item.customerIds.some((id) => String(id) === String(customerId));
+      }
+      if (item.locationScope === "SELECTED_LOCATIONS") {
+        return !location || item.locations.includes(location);
+      }
+      return true;
+    });
+
+    const customerSpecific = eligible.filter((item) =>
+      item.customerScope === "SELECTED_CUSTOMERS" &&
+      customerId &&
+      item.customerIds.some((id) => String(id) === String(customerId))
+    );
+    const selected = customerSpecific[0] || eligible.find((item) => ["DEALER", "PAINTER"].includes(item.priceType)) || eligible[0];
+    if (!selected) {
+      return res.status(404).json({ success: false, message: "Price Unavailable" });
+    }
+    res.status(200).json({ success: true, price: selected });
+  } catch (error) {
+    console.error("Get effective price error:", error);
+    res.status(500).json({ success: false, message: "Failed to resolve effective price" });
+  }
+};
+
+
 module.exports = {
   getPriceProducts,
   createPrice,
@@ -678,5 +1055,8 @@ module.exports = {
   getPriceHistory,
   getPriceStats,
   bulkCreatePrices,
-  getPriceById
+  getPriceById,
+  submitPrice,
+  withdrawPrice,
+  getEffectivePrice,
 };

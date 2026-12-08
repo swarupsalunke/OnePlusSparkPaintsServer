@@ -1,5 +1,19 @@
 const RewardWallet = require("../../models/superadmin/RewardWallet");
 const RedemptionRequest = require("../../models/painter/RedemptionRequest");
+const User = require("../../models/superadmin/User");
+
+const getPayoutEligibility = async (painterId) => {
+  const painter = await User.findById(painterId)
+    .select("status kycStatus")
+    .lean();
+
+  return {
+    painter,
+    eligible:
+      painter?.status === "ACTIVE" &&
+      painter?.kycStatus === "APPROVED",
+  };
+};
 
 const getPainterRedeemRewards = async (req, res) => {
   try {
@@ -20,12 +34,16 @@ const getPainterRedeemRewards = async (req, res) => {
       userType: "PAINTER",
     }).lean();
 
+    const { painter, eligible } = await getPayoutEligibility(painterId);
+
     return res.status(200).json({
       success: true,
       wallet: {
         availablePoints: wallet?.currentPoints || 0,
         cashRewards: wallet?.currentCashBalance || 0,
       },
+      kycStatus: painter?.kycStatus || "NOT_SUBMITTED",
+      payoutEligible: eligible,
     });
   } catch (error) {
     console.error(
@@ -53,6 +71,23 @@ const createPainterRedemptionRequest = async (req, res) => {
       return res.status(401).json({
         success: false,
         message: "Painter authentication required",
+      });
+    }
+
+    const { painter, eligible } = await getPayoutEligibility(painterId);
+
+    if (!eligible) {
+      return res.status(403).json({
+        success: false,
+        code: "PAYOUT_KYC_NOT_APPROVED",
+        message:
+          painter?.kycStatus === "CORRECTION_REQUIRED"
+            ? "KYC correction is required before payout."
+            : painter?.kycStatus === "REJECTED"
+              ? "KYC is rejected. Payout is unavailable."
+              : "Payout is available only after KYC approval.",
+        kycStatus: painter?.kycStatus || "NOT_SUBMITTED",
+        payoutEligible: false,
       });
     }
 

@@ -14,6 +14,7 @@ exports.getBranches = async (req, res) => {
       branchOptions.set(branch.branchName.trim().toLowerCase(), {
         _id: branch._id,
         branchName: branch.branchName,
+        storeName: branch.storeName || branch.branchName,
       });
     });
 
@@ -29,6 +30,7 @@ exports.getBranches = async (req, res) => {
         branchOptions.set(key, {
           _id: `legacy-${key}`,
           branchName,
+          storeName: branchName,
         });
       }
     });
@@ -55,6 +57,10 @@ exports.createBranch = async (req, res) => {
       typeof req.body.branchName === "string"
         ? req.body.branchName.trim()
         : "";
+    const storeName =
+      typeof req.body.storeName === "string"
+        ? req.body.storeName.trim()
+        : "";
 
     if (!branchName) {
       return res.status(400).json({
@@ -65,6 +71,7 @@ exports.createBranch = async (req, res) => {
 
     const branch = await Branch.create({
       branchName,
+      storeName: storeName || branchName,
       normalizedName: branchName.toLowerCase(),
     });
 

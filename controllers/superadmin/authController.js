@@ -199,6 +199,10 @@ const loginUser = async (req, res) => {
         mobile: user.mobile,
         role: user.role,
         status: user.status,
+        kycStatus: user.kycStatus,
+        payoutEligible: user.role === "PAINTER"
+          ? user.kycStatus === "APPROVED"
+          : true,
       },
     });
   } catch (error) {

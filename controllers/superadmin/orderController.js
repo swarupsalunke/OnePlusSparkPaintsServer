@@ -12,6 +12,7 @@ const createOrder = async (req, res) => {
             totalAmount,
             status,
             paymentStatus,
+            quotationTerms,
         } = req.body;
 
         const lastOrder = await Order.findOne()
@@ -39,6 +40,7 @@ const createOrder = async (req, res) => {
             totalAmount,
             status,
             paymentStatus,
+            quotationTerms,
         });
 
         res.status(201).json({
