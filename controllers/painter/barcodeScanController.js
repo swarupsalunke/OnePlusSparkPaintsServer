@@ -1,5 +1,7 @@
 const PainterBarcodeScan = require("../../models/painter/PainterBarcodeScan");
 const Product = require("../../models/superadmin/Product");
+const ProductScanReward = require("../../models/superadmin/ProductScanReward");
+const RewardWallet = require("../../models/superadmin/RewardWallet");
 const RewardTransaction = require("../../models/superadmin/RewardTransaction");
 const recordUserActivity = require("../../utils/recordUserActivity");
 
@@ -70,6 +72,16 @@ const verifyBarcodeScan = async (req, res) => {
         rewardPoints = rewardTransaction?.points || 0;
       }
 
+      const cashTransaction = product
+        ? await RewardTransaction.findOne({
+          user: painterId,
+          userType: "PAINTER",
+          rewardType: "CASH",
+          transactionType: "ADD",
+          reference: code,
+        }).sort({ createdAt: -1 })
+        : null;
+
       return res.status(200).json({
         success: true,
         scanStatus: "DUPLICATE",
@@ -89,6 +101,7 @@ const verifyBarcodeScan = async (req, res) => {
           }
           : null,
         rewardPoints,
+        cashReward: cashTransaction?.cashAmount || 0,
       });
     }
 
@@ -108,6 +121,7 @@ const verifyBarcodeScan = async (req, res) => {
         scan: invalidScan,
         product: null,
         rewardPoints: 0,
+        cashReward: 0,
       });
     }
 
@@ -121,6 +135,10 @@ const verifyBarcodeScan = async (req, res) => {
     }).sort({ createdAt: -1 });
 
     const rewardPoints = rewardTransaction?.points || 0;
+    const productScanReward = await ProductScanReward.findOne({
+      product: product._id,
+    });
+    const cashReward = productScanReward?.cashbackAmount || 0;
 
     // Create valid scan
     const scan = await PainterBarcodeScan.create({
@@ -129,6 +147,34 @@ const verifyBarcodeScan = async (req, res) => {
       scanType,
       scanStatus: "VALID",
     });
+
+    if (cashReward > 0) {
+      let rewardWallet = await RewardWallet.findOne({ user: painterId });
+
+      if (!rewardWallet) {
+        rewardWallet = new RewardWallet({
+          user: painterId,
+          userType: "PAINTER",
+          currentCashBalance: cashReward,
+          lifetimeEarnings: cashReward,
+        });
+      } else {
+        rewardWallet.currentCashBalance += cashReward;
+        rewardWallet.lifetimeEarnings += cashReward;
+      }
+
+      await rewardWallet.save();
+      await RewardTransaction.create({
+        user: painterId,
+        userType: "PAINTER",
+        rewardType: "CASH",
+        transactionType: "ADD",
+        cashAmount: cashReward,
+        status: "COMPLETED",
+        description: `Product scan cashback: ${product.productName} (${product.packingSize})`,
+        reference: code,
+      });
+    }
 
     await recordUserActivity({
       userId: painterId,
@@ -160,6 +206,7 @@ const verifyBarcodeScan = async (req, res) => {
         mrp: product.mrp,
       },
       rewardPoints,
+      cashReward,
     });
   } catch (error) {
     console.error("Barcode scan verification error:", error);
