@@ -2,6 +2,8 @@ const express = require("express");
 
 const {
   getRewardDashboard,
+  getRewardRedemptionRequests,
+  updateRewardRedemptionRequest,
   getRewardWallet,
   addPoints,
   deductPoints,
@@ -10,6 +12,9 @@ const {
   getRewardTransactions,
   updateRewardTransaction,
   deleteRewardTransaction,
+  approvePoints,
+  releaseReward,
+  reverseRewardTransaction,
 } = require("../../controllers/superadmin/rewardController");
 const {
   getProductScanRewards,
@@ -27,6 +32,18 @@ router.get("/dashboard", getRewardDashboard);
 
 // Reward Wallet
 router.get("/wallet/:userId", getRewardWallet);
+router.get(
+  "/redemptions",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "ACCOUNTANT"),
+  getRewardRedemptionRequests
+);
+router.patch(
+  "/redemptions/:source/:id/action",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "ACCOUNTANT"),
+  updateRewardRedemptionRequest
+);
 
 // Reward Points
 router.post("/points/add", addPoints);
@@ -64,9 +81,37 @@ router.delete(
 
 // Reward Transactions / Ledger
 router.get("/transactions", getRewardTransactions);
+router.post(
+  "/transactions/:id/approve",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "ACCOUNTANT"),
+  approvePoints
+);
+router.post(
+  "/transactions/:id/release",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "ACCOUNTANT"),
+  releaseReward
+);
+router.post(
+  "/transactions/:id/reverse",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "ACCOUNTANT"),
+  reverseRewardTransaction
+);
 
-router.put("/transactions/:id", updateRewardTransaction);
+router.put(
+  "/transactions/:id",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "ACCOUNTANT"),
+  updateRewardTransaction
+);
 
-router.delete("/transactions/:id", deleteRewardTransaction);
+router.delete(
+  "/transactions/:id",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "ACCOUNTANT"),
+  deleteRewardTransaction
+);
 
 module.exports = router;
