@@ -78,6 +78,17 @@ const productSchema = new mongoose.Schema(
       min: 0,
     },
 
+    description: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
+    saleEnabled: {
+      type: Boolean,
+      default: true,
+    },
+
     status: {
       type: String,
       enum: ["ACTIVE", "INACTIVE"],

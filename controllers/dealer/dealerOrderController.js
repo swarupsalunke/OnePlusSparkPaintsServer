@@ -23,6 +23,17 @@ const createDealerOrder = async (req, res) => {
       });
     }
 
+    if (cart.items.some((item) =>
+      !item.product ||
+      item.product.status !== "ACTIVE" ||
+      item.product.saleEnabled === false
+    )) {
+      return res.status(409).json({
+        success: false,
+        message: "One or more cart products are no longer available for sale. Update your cart and try again.",
+      });
+    }
+
     const items = cart.items.map((item) => {
       const product = item.product;
       const price = product.discountPrice ?? product.mrp ?? 0;

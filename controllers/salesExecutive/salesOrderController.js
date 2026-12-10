@@ -13,7 +13,7 @@ const generateOrderId = () =>
 const getOrderProducts = async (req, res) => {
   try {
     const { search = "", category = "", group = "", brand = "" } = req.query;
-    const filter = { status: "ACTIVE" };
+    const filter = { status: "ACTIVE", saleEnabled: { $ne: false } };
 
     if (category) filter.category = category;
     if (group) filter.group = group;
@@ -126,6 +126,7 @@ const createSalesOrder = async (req, res) => {
     const products = await Product.find({
       _id: { $in: uniqueIds },
       status: "ACTIVE",
+      saleEnabled: { $ne: false },
     });
     const productMap = new Map(products.map((product) => [String(product._id), product]));
 

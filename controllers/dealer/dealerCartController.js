@@ -63,10 +63,10 @@ const addToCart = async (req, res) => {
       });
     }
 
-    if (product.status !== "ACTIVE") {
+    if (product.status !== "ACTIVE" || product.saleEnabled === false) {
       return res.status(400).json({
         success: false,
-        message: "This product is not available",
+        message: "This product is not available for sale",
       });
     }
 
@@ -154,6 +154,13 @@ const updateCartItem = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "Product not found",
+      });
+    }
+
+    if (product.status !== "ACTIVE" || product.saleEnabled === false) {
+      return res.status(400).json({
+        success: false,
+        message: "This product is not available for sale",
       });
     }
 

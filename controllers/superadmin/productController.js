@@ -1,4 +1,10 @@
 const Product = require("../../models/superadmin/Product");
+const InventoryStock = require("../../models/superadmin/InventoryStock");
+const StockMovement = require("../../models/superadmin/StockMovement");
+const Order = require("../../models/superadmin/Order");
+const DealerOrder = require("../../models/dealer/DealerOrder");
+const SalesOrder = require("../../models/salesExecutive/SalesOrder");
+const ManufacturingBatch = require("../../models/superadmin/ManufacturingBatch");
 
 const createProduct = async (req, res) => {
   try {
@@ -16,6 +22,8 @@ const createProduct = async (req, res) => {
       discountPrice,
       stockQuantity,
       status,
+      description,
+      saleEnabled,
     } = req.body;
     const companyName = String(company || brand || "").trim();
 
@@ -33,6 +41,16 @@ const createProduct = async (req, res) => {
         success: false,
         message:
           "Please provide all required product fields",
+      });
+    }
+
+    if (
+      saleEnabled !== undefined &&
+      ![true, false, "true", "false"].includes(saleEnabled)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Sale status must be enabled or disabled",
       });
     }
 
@@ -73,6 +91,10 @@ const createProduct = async (req, res) => {
           ? 0
           : stockQuantity,
       status,
+      description,
+      saleEnabled: saleEnabled === undefined
+        ? true
+        : saleEnabled === true || saleEnabled === "true",
       image,
     });
 
@@ -111,6 +133,12 @@ const getProducts = async (req, res) => {
     } = req.query;
 
     const filter = {};
+
+    const salesRole = ["DEALER", "SALES_EXECUTIVE"].includes(req.user?.role);
+    if (salesRole) {
+      filter.status = "ACTIVE";
+      filter.saleEnabled = { $ne: false };
+    }
 
     // Search
     if (search) {
@@ -153,7 +181,7 @@ const getProducts = async (req, res) => {
       filter.brand = brand;
     }
 
-    if (status) {
+    if (status && !salesRole) {
       filter.status = status;
     }
 
@@ -235,12 +263,27 @@ const updateProduct = async (
       ...req.body,
     };
 
+    if (
+      updateData.saleEnabled !== undefined &&
+      ![true, false, "true", "false"].includes(updateData.saleEnabled)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Sale status must be enabled or disabled",
+      });
+    }
+
     if (updateData.company !== undefined || updateData.brand !== undefined) {
       const companyName = String(
         updateData.company || updateData.brand || ""
       ).trim();
       updateData.company = companyName;
       updateData.brand = companyName;
+    }
+
+    if (updateData.saleEnabled !== undefined) {
+      updateData.saleEnabled = updateData.saleEnabled === true ||
+        updateData.saleEnabled === "true";
     }
 
     // Update image only when a new image is selected
@@ -289,46 +332,270 @@ const updateProduct = async (
 // GET PRODUCT STATS
 // ==========================================
 
-const getProductStats = async (
-  req,
-  res
-) => {
+const getProductStats = async (req, res) => {
   try {
-    const totalProducts =
-      await Product.countDocuments();
+    const periodDays = Number(req.query.period || 30);
+    const basis = req.query.basis || "all";
+    const allowedPeriods = [30, 60, 90, 120, 180];
+    const allowedBases = ["all", "sales", "consumption"];
 
-    const activeProducts =
-      await Product.countDocuments({
-        status: "ACTIVE",
+    if (!allowedPeriods.includes(periodDays) || !allowedBases.includes(basis)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid movement period or basis",
       });
+    }
 
-    const inactiveProducts =
-      await Product.countDocuments({
-        status: "INACTIVE",
-      });
-
-    const lowStockProducts =
-      await Product.countDocuments({
-        stockQuantity: {
-          $gt: 0,
-          $lte: 50,
+    const startDate = new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000);
+    const productQuery = Product.find({}, "_id productName sku category group")
+      .sort({ createdAt: -1 })
+      .lean();
+    const inventoryQuery = InventoryStock.aggregate([
+      {
+        $group: {
+          _id: "$product",
+          quantity: { $sum: "$quantity" },
+          reorderLevel: {
+            $sum: {
+              $cond: [
+                { $gt: [{ $ifNull: ["$reorderLevel", 0] }, 0] },
+                "$reorderLevel",
+                0,
+              ],
+            },
+          },
+          stockRecords: { $sum: 1 },
         },
-      });
+      },
+    ]);
 
-    const outOfStockProducts =
-      await Product.countDocuments({
-        stockQuantity: 0,
-      });
+    const movementTypes = basis === "consumption"
+      ? ["OUTWARD"]
+      : basis === "sales"
+        ? []
+        : ["INWARD", "OUTWARD", "TRANSFER", "ADJUSTMENT"];
+    const movementMatch = {
+      movementDate: { $gte: startDate },
+      movementType: { $in: movementTypes },
+    };
+    const stockMovementProductsQuery = StockMovement.distinct(
+      "product",
+      movementMatch
+    );
+    const stockMovementLedgerQuery = StockMovement.find(movementMatch)
+      .select("product warehouse movementType quantity unit reference movementDate")
+      .populate("product", "productName sku")
+      .sort({ movementDate: -1 })
+      .limit(500)
+      .lean();
+
+    const salesOrderQuery = basis === "consumption"
+      ? Promise.resolve([])
+      : Order.find({
+        status: "Delivered",
+        orderDate: { $gte: startDate },
+      })
+        .select("orderNumber orderDate items")
+        .populate("items.product", "productName sku")
+        .sort({ orderDate: -1 })
+        .limit(500)
+        .lean();
+    const deliveredHistoryFilter = {
+      status: "Delivered",
+      trackingHistory: {
+        $elemMatch: {
+          status: "Delivered",
+          date: { $gte: startDate },
+        },
+      },
+    };
+    const salesProductIdsQuery = basis === "consumption"
+      ? Promise.resolve([])
+      : Promise.all([
+        Order.distinct("items.product", {
+          status: "Delivered",
+          orderDate: { $gte: startDate },
+        }),
+        DealerOrder.distinct("items.product", deliveredHistoryFilter),
+        SalesOrder.distinct("items.product", deliveredHistoryFilter),
+      ]).then((groups) => groups.flat());
+    const [products, inventory, stockMovementProducts, stockMovementLedger,
+      salesOrders, dealerOrders, executiveOrders, productionBatches,
+      salesProductIds] = await Promise.all([
+      productQuery,
+      inventoryQuery,
+      stockMovementProductsQuery,
+      stockMovementLedgerQuery,
+      salesOrderQuery,
+      basis === "consumption"
+        ? Promise.resolve([])
+        : DealerOrder.find(deliveredHistoryFilter)
+          .select("orderId trackingHistory items")
+          .populate("items.product", "productName sku")
+          .sort({ updatedAt: -1 })
+          .limit(500)
+          .lean(),
+      basis === "consumption"
+        ? Promise.resolve([])
+        : SalesOrder.find(deliveredHistoryFilter)
+          .select("orderId trackingHistory items")
+          .populate("items.product", "productName sku")
+          .sort({ updatedAt: -1 })
+          .limit(500)
+          .lean(),
+      basis === "sales"
+        ? Promise.resolve([])
+        : ManufacturingBatch.find({
+          status: "COMPLETED",
+          batchDate: { $gte: startDate },
+          packingDetails: { $elemMatch: { producedQuantity: { $gt: 0 } } },
+        })
+          .select("batchNumber batchDate product plantUnit packingDetails")
+          .populate("product", "productName sku")
+          .sort({ batchDate: -1 })
+          .limit(500)
+          .lean(),
+      salesProductIdsQuery,
+    ]);
+
+    const inventoryByProduct = new Map(
+      inventory.map((stock) => [String(stock._id), stock])
+    );
+    const movementProductIds = new Set(
+      stockMovementProducts.map((productId) => String(productId))
+    );
+    if (basis !== "consumption") {
+      salesProductIds.forEach((productId) =>
+        movementProductIds.add(String(productId))
+      );
+    }
+    const ledger = stockMovementLedger.map((movement) => ({
+      product: movement.product?._id ? String(movement.product._id) : "",
+      productName: movement.product?.productName || "Product unavailable",
+      sku: movement.product?.sku || "",
+      type: movement.movementType,
+      quantity: movement.quantity,
+      unit: movement.unit,
+      warehouse: movement.warehouse,
+      reference: movement.reference || "",
+      date: movement.movementDate,
+    }));
+
+    const addSalesOrder = (order, date, orderNumber) => {
+      for (const item of order.items || []) {
+        const product = item.product;
+        const productId = product?._id ? String(product._id) : "";
+        if (!productId) continue;
+        movementProductIds.add(productId);
+        if (basis !== "consumption") {
+          ledger.push({
+            product: productId,
+            productName: product.productName || "Product unavailable",
+            sku: product.sku || "",
+            type: "SALES",
+            quantity: item.quantity,
+            unit: item.unit || "",
+            warehouse: "",
+            reference: orderNumber,
+            date,
+          });
+        }
+      }
+    };
+
+    if (basis !== "consumption") {
+      salesOrders.forEach((order) =>
+        addSalesOrder(order, order.orderDate, order.orderNumber)
+      );
+      for (const order of [...dealerOrders, ...executiveOrders]) {
+        const deliveredEvent = (order.trackingHistory || [])
+          .filter((entry) => entry.status === "Delivered" &&
+            new Date(entry.date) >= startDate)
+          .sort((left, right) => new Date(right.date) - new Date(left.date))[0];
+        if (deliveredEvent) {
+          addSalesOrder(order, deliveredEvent.date, order.orderId);
+        }
+      }
+    }
+
+    if (basis === "all") {
+      for (const batch of productionBatches) {
+        const product = batch.product;
+        const productId = product?._id ? String(product._id) : "";
+        if (!productId) continue;
+        const producedQuantity = (batch.packingDetails || []).reduce(
+          (total, detail) => total + Number(detail.producedQuantity || 0),
+          0
+        );
+        if (producedQuantity <= 0) continue;
+        movementProductIds.add(productId);
+        ledger.push({
+          product: productId,
+          productName: product.productName || "Product unavailable",
+          sku: product.sku || "",
+          type: "PRODUCTION",
+          quantity: producedQuantity,
+          unit: "",
+          warehouse: batch.plantUnit || "",
+          reference: batch.batchNumber,
+          date: batch.batchDate,
+        });
+      }
+    }
+
+    const productsWithMovement = basis === "all"
+      ? movementProductIds
+      : basis === "consumption"
+        ? new Set(stockMovementProducts.map((productId) => String(productId)))
+        : movementProductIds;
+    const metricsByProduct = products.map((product) => {
+      const productId = String(product._id);
+      const stock = inventoryByProduct.get(productId);
+      return {
+        productId,
+        stockQuantity: stock ? stock.quantity : null,
+        reorderLevel: stock && stock.reorderLevel > 0 ? stock.reorderLevel : null,
+        hasStockRecords: Boolean(stock),
+        isMoving: productsWithMovement.has(productId),
+      };
+    });
+    const totalProducts = products.length;
+    const knownInventory = metricsByProduct.filter((product) => product.hasStockRecords);
+    const configuredReorder = metricsByProduct.filter(
+      (product) => product.reorderLevel !== null
+    );
+    const movingItems = metricsByProduct.filter((product) => product.isMoving).length;
+    const activeProducts = await Product.countDocuments({ status: "ACTIVE" });
+    const inactiveProducts = await Product.countDocuments({ status: "INACTIVE" });
+
+    ledger.sort((left, right) => new Date(right.date) - new Date(left.date));
+    const itemLedger = ledger.slice(0, 500);
 
     res.status(200).json({
       success: true,
       stats: {
         totalProducts,
+        movingItems,
+        nonMovingItems: totalProducts - movingItems,
+        reorderRequired: configuredReorder.length
+          ? configuredReorder.filter(
+            (product) => product.stockQuantity <= product.reorderLevel
+          ).length
+          : null,
+        zeroStock: knownInventory.length
+          ? knownInventory.filter((product) => product.stockQuantity === 0).length
+          : null,
+        negativeStock: knownInventory.length
+          ? knownInventory.filter((product) => product.stockQuantity < 0).length
+          : null,
         activeProducts,
-        lowStockProducts,
-        outOfStockProducts,
         inactiveProducts,
+        inventoryAvailable: knownInventory.length > 0,
+        reorderAvailable: configuredReorder.length > 0,
       },
+      products: metricsByProduct,
+      itemLedger,
+      itemLedgerTruncated: ledger.length >= 500,
     });
   } catch (error) {
     console.error(

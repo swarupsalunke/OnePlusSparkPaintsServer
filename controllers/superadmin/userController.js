@@ -207,7 +207,6 @@ const createUser = async (req, res) => {
 
     if (
       !name ||
-      !userId ||
       !email ||
       !mobile ||
       !password ||
@@ -216,7 +215,7 @@ const createUser = async (req, res) => {
       return res.status(400).json({
         success: false,
         message:
-          "Name, user ID, email, mobile, password and role are required",
+          "Name, email, mobile, password and role are required",
       });
     }
 
@@ -225,15 +224,25 @@ const createUser = async (req, res) => {
     // CHECK EXISTING USER ID
     // ==========================================
 
-    const existingUserId = await User.findOne({
-      userId: userId.trim(),
-    });
-
-    if (existingUserId) {
-      return res.status(409).json({
+    if (userId != null && typeof userId !== "string") {
+      return res.status(400).json({
         success: false,
-        message: "User ID already exists",
+        message: "Invalid user ID",
       });
+    }
+
+    const suppliedUserId = userId ? userId.trim() : "";
+    if (suppliedUserId) {
+      const existingUserId = await User.findOne({
+        userId: suppliedUserId,
+      });
+
+      if (existingUserId) {
+        return res.status(409).json({
+          success: false,
+          message: "User ID already exists",
+        });
+      }
     }
 
     // ==========================================
@@ -382,9 +391,8 @@ const createUser = async (req, res) => {
     // CREATE USER
     // ==========================================
 
-    const user = await User.create({
+    const userData = {
       name: name.trim(),
-      userId: userId.trim(),
       email: email.toLowerCase(),
       mobile,
       password: hashedPassword,
@@ -415,7 +423,34 @@ const createUser = async (req, res) => {
       permissions: parsedPermissions,
       notes: notes || "",
       kyc: parsedKyc,
-    });
+    };
+
+    let user;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      let generatedUserId = suppliedUserId;
+      if (!generatedUserId) {
+        const users = await User.find({ userId: /^USR\d+$/ })
+          .select("userId")
+          .lean();
+        const maxNumber = users.reduce((max, existing) => {
+          const number = Number(existing.userId.slice(3));
+          if (!Number.isSafeInteger(number) || number >= Number.MAX_SAFE_INTEGER) {
+            throw new Error("Cannot generate the next user ID");
+          }
+          return Math.max(max, number);
+        }, 0);
+        generatedUserId = `USR${String(maxNumber + 1).padStart(3, "0")}`;
+      }
+
+      try {
+        user = await User.create({ ...userData, userId: generatedUserId });
+        break;
+      } catch (error) {
+        if (suppliedUserId || error.code !== 11000 || !error.keyPattern?.userId || attempt === 4) {
+          throw error;
+        }
+      }
+    }
 
     if (role === "PAINTER") {
       await PainterProfile.create({
