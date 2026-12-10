@@ -37,8 +37,8 @@ const getDealerPaymentOutstanding = async (req, res) => {
 
     const outstanding = transactions.filter(
       (item) =>
-        item.type === "OUTSTANDING" ||
-        item.type === "PENDING_PAYMENT"
+        (item.type === "OUTSTANDING" && !["PAID", "RECEIVED"].includes(item.status)) ||
+        (item.type === "INVOICE" && item.status === "OUTSTANDING")
     );
 
     const creditTransactions = transactions.filter(

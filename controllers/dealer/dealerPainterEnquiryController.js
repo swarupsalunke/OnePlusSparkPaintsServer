@@ -1,5 +1,6 @@
 const PainterShopEnquiry = require("../../models/painter/PainterShopEnquiry");
 const PainterProfile = require("../../models/painter/PainterProfile");
+const mongoose = require("mongoose");
 
 const getDealerPainterEnquiries = async (req, res) => {
   try {
@@ -29,25 +30,13 @@ const getDealerPainterEnquiries = async (req, res) => {
         }).select(
           "name mobile email profileImage city serviceableArea tier"
         );
-const imageUrl = painterProfile?.profileImage
-  ? (/^https?:\/\//i.test(painterProfile.profileImage)
-      ? painterProfile.profileImage
-      : `${req.protocol}://${req.get("host")}${painterProfile.profileImage}`)
-  : "";
-        
-
         return {
           _id: enquiry._id,
           createdAt: enquiry.createdAt,
           status: enquiry.status,
           remarks: enquiry.remarks,
           products: enquiry.products,
-          painter: painterProfile
-  ? {
-      ...painterProfile.toObject(),
-      profileImage: imageUrl,
-    }
-  : null
+          painter: painterProfile ? painterProfile.toObject() : null,
         };
       })
     );
@@ -85,6 +74,13 @@ const updateDealerPainterEnquiryStatus = async (req, res) => {
 
     const { id } = req.params;
     const { status } = req.body;
+
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid enquiry ID",
+      });
+    }
 
     const allowedStatuses = [
       "PENDING",

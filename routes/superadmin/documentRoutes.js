@@ -3,10 +3,12 @@ const router = express.Router();
 
 const upload = require("../../middleware/uploadMiddleware");
 const authMiddleware = require("../../middleware/authMiddleware");
+const roleMiddleware = require("../../middleware/roleMiddleware");
 
 const {
   createDocument,
   getDocuments,
+  getDealerDocuments,
   getSalesExecutiveDocuments,
   getDocumentById,
   updateDocument,
@@ -22,6 +24,8 @@ const {
 // =====================================================
 router.post(
   "/",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN"),
   upload.single("document"),
   createDocument
 );
@@ -29,19 +33,21 @@ router.post(
 // =====================================================
 // GET ALL DOCUMENTS
 // =====================================================
-router.get("/", getDocuments);
+router.get("/", authMiddleware, roleMiddleware("SUPER_ADMIN"), getDocuments);
 
 
 // =====================================================
 // GET DOCUMENTS FOR SALES EXECUTIVE
 // =====================================================
-router.get("/sales-executive", getSalesExecutiveDocuments);
+router.get("/sales-executive", authMiddleware, roleMiddleware("SALES_EXECUTIVE"), getSalesExecutiveDocuments);
+
+router.get("/dealer", authMiddleware, roleMiddleware("DEALER"), getDealerDocuments);
 
 
 // =====================================================
 // GET SINGLE DOCUMENT
 // =====================================================
-router.get("/:id", getDocumentById);
+router.get("/:id", authMiddleware, roleMiddleware("SUPER_ADMIN"), getDocumentById);
 
 // =====================================================
 // UPDATE DOCUMENT
@@ -50,6 +56,8 @@ router.get("/:id", getDocumentById);
 // File nahi bheji to existing file rahegi.
 router.put(
   "/:id",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN"),
   upload.single("document"),
   updateDocument
 );
@@ -57,17 +65,17 @@ router.put(
 // =====================================================
 // PUBLISH DOCUMENT
 // =====================================================
-router.put("/:id/publish", publishDocument);
+router.put("/:id/publish", authMiddleware, roleMiddleware("SUPER_ADMIN"), publishDocument);
 
 // =====================================================
 // DISABLE DOCUMENT
 // =====================================================
-router.put("/:id/disable", disableDocument);
+router.put("/:id/disable", authMiddleware, roleMiddleware("SUPER_ADMIN"), disableDocument);
 
 // =====================================================
 // DELETE DOCUMENT
 // =====================================================
-router.delete("/:id", deleteDocument);
+router.delete("/:id", authMiddleware, roleMiddleware("SUPER_ADMIN"), deleteDocument);
 
 // =====================================================
 // DOWNLOAD DOCUMENT

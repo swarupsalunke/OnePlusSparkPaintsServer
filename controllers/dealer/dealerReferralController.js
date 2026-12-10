@@ -1,4 +1,5 @@
 const DealerReferral = require("../../models/dealer/DealerReferral");
+const mongoose = require("mongoose");
 
 const generateReferralId = () => {
   return `REF-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -13,7 +14,10 @@ const generateReferralCode = () => {
 // Create Referral
 const createReferral = async (req, res) => {
   try {
-    const dealerId = req.user._id || req.user.id || req.user.userId;
+    const dealerId = req.user?._id || req.user?.id || req.user?.userId;
+    if (!dealerId) {
+      return res.status(401).json({ success: false, message: "Dealer authentication required" });
+    }
 
     const {
       category,
@@ -23,7 +27,11 @@ const createReferral = async (req, res) => {
       remarks,
     } = req.body;
 
-    if (!category || !referredName || !referredMobile) {
+    if (!DealerReferral.schema.path("category").enumValues.includes(category) ||
+      typeof referredName !== "string" || !referredName.trim() ||
+      typeof referredMobile !== "string" || !referredMobile.trim() ||
+      (referredEmail != null && typeof referredEmail !== "string") ||
+      (remarks != null && typeof remarks !== "string")) {
       return res.status(400).json({
         success: false,
         message: "Category, referred name and mobile are required",
@@ -60,7 +68,10 @@ const createReferral = async (req, res) => {
 // Get Referral List
 const getDealerReferrals = async (req, res) => {
   try {
-    const dealerId = req.user._id || req.user.id || req.user.userId;
+    const dealerId = req.user?._id || req.user?.id || req.user?.userId;
+    if (!dealerId) {
+      return res.status(401).json({ success: false, message: "Dealer authentication required" });
+    }
 
     const referrals = await DealerReferral.find({
       referrer: dealerId,
@@ -85,7 +96,13 @@ const getDealerReferrals = async (req, res) => {
 // Get Referral Details
 const getReferralDetails = async (req, res) => {
   try {
-    const dealerId = req.user._id || req.user.id || req.user.userId;
+    const dealerId = req.user?._id || req.user?.id || req.user?.userId;
+    if (!dealerId) {
+      return res.status(401).json({ success: false, message: "Dealer authentication required" });
+    }
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid referral ID" });
+    }
 
     const referral = await DealerReferral.findOne({
       _id: req.params.id,

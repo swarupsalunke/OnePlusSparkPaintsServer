@@ -92,6 +92,7 @@ test("shop enquiries validate products, dealer and roles and remain scoped to th
     assert.equal((await request("/api/painter/shop-enquiries/invalid", painter)).status, 400);
     assert.equal((await request(`/api/dealer/painter-enquiries/${enquiryId}/status`, dealer, "PUT", { status: "ACCEPTED" })).status, 200);
     assert.equal(dealerFilter.preferredDealer, dealerId);
+    assert.equal((await request("/api/dealer/painter-enquiries/invalid/status", dealer, "PUT", { status: "ACCEPTED" })).status, 400);
     assert.equal((await request(`/api/painter/shop-enquiries/${enquiryId}`, painter)).body.enquiry.status, "ACCEPTED");
     assert.equal((await request(`/api/dealer/painter-enquiries/${enquiryId}/status`, token(painterId, "DEALER"), "PUT", { status: "REJECTED" })).status, 404);
   } finally {

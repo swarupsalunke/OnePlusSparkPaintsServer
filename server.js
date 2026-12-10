@@ -290,6 +290,7 @@ io.on("connection", (socket) => {
 
 app.use(
   "/uploads",
+  cors(),
   express.static(
     path.join(__dirname, "uploads")
   )

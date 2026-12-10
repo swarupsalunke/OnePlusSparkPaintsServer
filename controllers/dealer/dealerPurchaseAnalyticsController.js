@@ -1,6 +1,6 @@
 const DealerOrder = require("../../models/dealer/DealerOrder");
 const RewardTransaction = require("../../models/superadmin/RewardTransaction");
-const RewardWallet = require("../../models/superadmin/RewardWallet");
+const Product = require("../../models/superadmin/Product");
 
 const getDealerPurchaseAnalytics = async (req, res) => {
   try {
@@ -26,7 +26,8 @@ const getDealerPurchaseAnalytics = async (req, res) => {
       0
     );
 
-    const currentYear = new Date().getFullYear();
+    const now = new Date();
+    const currentYear = now.getFullYear();
 
     const annualPurchase = orders
       .filter(
@@ -41,8 +42,6 @@ const getDealerPurchaseAnalytics = async (req, res) => {
     const monthlyPurchase = orders
       .filter((order) => {
         const date = new Date(order.createdAt);
-        const now = new Date();
-
         return (
           date.getFullYear() === now.getFullYear() &&
           date.getMonth() === now.getMonth()
@@ -53,35 +52,54 @@ const getDealerPurchaseAnalytics = async (req, res) => {
         0
       );
 
-    const productWisePurchase = {};
-
-    const categoryWisePurchase = {};
+    const productWisePurchase = new Map();
+    const categoryWisePurchase = new Map();
+    const monthlyTrend = new Map();
+    const legacyProductIds = [...new Set(orders.flatMap((order) =>
+      (order.items || [])
+        .filter((item) => !item.category && item.product)
+        .map((item) => String(item.product))
+    ))];
+    const legacyProducts = legacyProductIds.length
+      ? await Product.find({ _id: { $in: legacyProductIds } }).select("category").lean()
+      : [];
+    const legacyCategories = new Map(legacyProducts.map((product) => [String(product._id), product.category]));
 
     orders.forEach((order) => {
+      const date = new Date(order.createdAt);
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+      const month = monthlyTrend.get(key) || { date: new Date(date.getFullYear(), date.getMonth(), 1), amount: 0 };
+      month.amount += Number(order.totalAmount || 0);
+      monthlyTrend.set(key, month);
       (order.items || []).forEach((item) => {
         const productName = item.productName || "Unknown Product";
-        const amount =
-          Number(item.total || 0) ||
-          Number(item.price || 0) * Number(item.quantity || 0);
-
-        productWisePurchase[productName] =
-          (productWisePurchase[productName] || 0) + amount;
+        const amount = item.total != null
+          ? Number(item.total)
+          : Number(item.price || 0) * Number(item.quantity || 0);
+        const category = item.category || legacyCategories.get(String(item.product)) || "Uncategorized";
+        productWisePurchase.set(productName, (productWisePurchase.get(productName) || 0) + amount);
+        categoryWisePurchase.set(category, (categoryWisePurchase.get(category) || 0) + amount);
       });
     });
 
     const rewardTransactions = await RewardTransaction.find({
-      userId: dealerId,
+      user: dealerId,
       userType: "DEALER",
     }).sort({ createdAt: -1 });
 
     const rewardPointsEarned = rewardTransactions
-      .filter((item) => Number(item.points || 0) > 0)
+      .filter((item) => item.rewardType === "POINTS" &&
+        ["ADD", "APPROVE", "RELEASE"].includes(item.transactionType) &&
+        ["RELEASED", "COMPLETED"].includes(item.status))
       .reduce(
         (sum, item) => sum + Number(item.points || 0),
         0
       );
 
     const cashbackEarned = rewardTransactions
+      .filter((item) => item.rewardType === "CASH" &&
+        ["ADD", "APPROVE", "RELEASE"].includes(item.transactionType) &&
+        ["RELEASED", "COMPLETED"].includes(item.status))
       .reduce(
         (sum, item) => sum + Number(item.cashAmount || 0),
         0
@@ -99,24 +117,23 @@ const getDealerPurchaseAnalytics = async (req, res) => {
         cashbackEarned,
       },
 
-      productWisePurchase: Object.entries(productWisePurchase).map(
+      productWisePurchase: Array.from(productWisePurchase).map(
         ([productName, amount]) => ({
           productName,
           amount,
         })
       ),
 
-      categoryWisePurchase: Object.entries(categoryWisePurchase).map(
+      categoryWisePurchase: Array.from(categoryWisePurchase).map(
         ([category, amount]) => ({
           category,
           amount,
         })
       ),
 
-      purchaseTrend: orders.map((order) => ({
-        date: order.createdAt,
-        amount: Number(order.totalAmount || 0),
-      })),
+      purchaseTrend: Array.from(monthlyTrend.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([, month]) => month),
 
       orders,
     });

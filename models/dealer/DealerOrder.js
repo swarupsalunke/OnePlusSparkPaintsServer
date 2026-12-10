@@ -15,6 +15,10 @@ const dealerOrderItemSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    category: {
+      type: String,
+      default: "",
+    },
     quantity: {
       type: Number,
       required: true,

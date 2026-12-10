@@ -49,6 +49,7 @@ const createDealerOrder = async (req, res) => {
         product: product._id,
         productName: product.productName,
         sku: product.sku || "",
+        category: product.category || "",
         quantity: item.quantity,
         price,
         total: price * item.quantity,

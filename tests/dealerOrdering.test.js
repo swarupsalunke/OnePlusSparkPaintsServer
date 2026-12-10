@@ -21,7 +21,7 @@ test("checkout rechecks stock and uses MRP when discount price is zero", async (
   };
   const product = {
     _id: "product-1", productName: "Paint", sku: "P1",
-    status: "ACTIVE", stockQuantity: 1, discountPrice: 0, mrp: 100,
+    status: "ACTIVE", stockQuantity: 1, discountPrice: 0, mrp: 100, category: "Paint",
   };
   const cart = { items: [{ product, quantity: 2 }], async save() {} };
   const created = [];
@@ -45,6 +45,7 @@ test("checkout rechecks stock and uses MRP when discount price is zero", async (
     await createDealerOrder(req, order);
     assert.equal(order.statusCode, 201);
     assert.equal(created[0].totalAmount, 200);
+    assert.equal(created[0].items[0].category, "Paint");
 
     product.discountPrice = 80;
     cart.items = [{ product, quantity: 2 }];

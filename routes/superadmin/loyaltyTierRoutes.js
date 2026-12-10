@@ -19,6 +19,7 @@ const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
 
 const router = express.Router();
+router.use(authMiddleware, roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"));
 
 // =====================================================
 // DASHBOARD STATISTICS
@@ -35,14 +36,10 @@ router.get("/types", getAllLoyaltyTierTypes);
 
 router.get(
   "/product-points",
-  authMiddleware,
-  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
   getProductPointRules
 );
 router.put(
   "/product-points/:productKey",
-  authMiddleware,
-  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
   saveProductPointRule
 );
 

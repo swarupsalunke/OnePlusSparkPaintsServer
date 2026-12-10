@@ -131,6 +131,27 @@ exports.getDocuments = async (req, res) => {
   }
 };
 
+exports.getDealerDocuments = async (req, res) => {
+  try {
+    const documents = await Document.find({
+      status: "PUBLISHED",
+      accessTo: "DEALERS",
+    }).select("-fileUrl").sort({ createdAt: -1 });
+
+    return res.status(200).json({
+      success: true,
+      count: documents.length,
+      documents,
+    });
+  } catch (error) {
+    console.error("Get dealer documents error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch dealer documents",
+    });
+  }
+};
+
 
 // =====================================================
 // GET PUBLISHED DOCUMENTS FOR SALES EXECUTIVE

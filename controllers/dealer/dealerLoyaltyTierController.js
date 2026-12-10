@@ -16,17 +16,17 @@ const getDealerLoyaltyTier = async (req, res) => {
       0
     );
 
+    const now = new Date();
+    const startOfToday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const endOfToday = new Date(startOfToday.getTime() + 24 * 60 * 60 * 1000 - 1);
     const tiers = await LoyaltyTier.find({
       applicableTo: "DEALER",
       status: "ACTIVE",
+      $and: [
+        { $or: [{ effectiveFrom: null }, { effectiveFrom: { $lte: endOfToday } }] },
+        { $or: [{ effectiveTo: null }, { effectiveTo: { $gte: startOfToday } }] },
+      ],
     }).sort({ level: 1 });
-
-    if (tiers.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: "No active loyalty tiers found",
-      });
-    }
 
     let currentTier = null;
 
@@ -36,18 +36,13 @@ const getDealerLoyaltyTier = async (req, res) => {
       }
     }
 
-    if (!currentTier) {
-      currentTier = tiers[0];
-    }
-
-    const nextTier = tiers.find(
-      (tier) => Number(tier.level) > Number(currentTier.level)
-    );
+    const currentIndex = currentTier ? tiers.indexOf(currentTier) : -1;
+    const nextTier = tiers[currentIndex + 1] || null;
 
     let progressPercentage = 0;
 
     if (nextTier) {
-      const currentTarget = Number(currentTier.minPurchase || 0);
+      const currentTarget = Number(currentTier?.minPurchase || 0);
       const nextTarget = Number(nextTier.minPurchase || 0);
 
       if (nextTarget > currentTarget) {
@@ -56,7 +51,7 @@ const getDealerLoyaltyTier = async (req, res) => {
             (nextTarget - currentTarget)) *
           100;
       }
-    } else {
+    } else if (currentTier) {
       progressPercentage = 100;
     }
 
@@ -65,23 +60,13 @@ const getDealerLoyaltyTier = async (req, res) => {
       Math.max(0, Number(progressPercentage.toFixed(2)))
     );
 
-    const achievementPercentage = Math.min(
-      100,
-      Math.max(
-        0,
-        Number(
-          (
-            (currentPurchase / Number(currentTier.minPurchase || 1)) *
-            100
-          ).toFixed(2)
-        )
-      )
-    );
+    const achievementPercentage = currentTier ? 100 : 0;
 
     res.status(200).json({
       success: true,
       data: {
         currentPurchase,
+        tierCount: tiers.length,
         currentTier,
         nextTier,
         progressPercentage,
