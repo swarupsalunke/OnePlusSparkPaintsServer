@@ -1,7 +1,26 @@
 const PainterManualCode = require("../../models/painter/PainterManualCode");
+const PainterBarcodeScan = require("../../models/painter/PainterBarcodeScan");
 const QR = require("../../models/superadmin/QR");
 const RewardTransaction = require("../../models/superadmin/RewardTransaction");
 const RewardWallet = require("../../models/superadmin/RewardWallet");
+
+const createVerificationAttempt = async (painterId, code, status) => {
+  const [verification, scan] = await Promise.all([
+    PainterManualCode.create({
+      painter: painterId,
+      verificationCode: code,
+      verificationStatus: status,
+    }),
+    PainterBarcodeScan.create({
+      painter: painterId,
+      scanCode: code,
+      scanType: "QR",
+      scanStatus: status,
+    }),
+  ]);
+
+  return { verification, scan };
+};
 
 // POST /api/painter/manual-code
 const verifyManualCode = async (req, res) => {
@@ -45,76 +64,108 @@ const verifyManualCode = async (req, res) => {
 
     // QR not found
     if (!qr) {
-      const verification = await PainterManualCode.create({
-        painter: painterId,
-        verificationCode: code,
-        verificationStatus: "INVALID",
-      });
+      const { verification, scan } = await createVerificationAttempt(
+        painterId,
+        code,
+        "INVALID"
+      );
 
       return res.status(200).json({
         success: true,
         verificationStatus: "INVALID",
         message: "Invalid verification code",
         verification,
+        scan,
       });
     }
 
     // QR already used
     if (qr.status === "Used") {
-      const verification = await PainterManualCode.create({
-        painter: painterId,
-        verificationCode: code,
-        verificationStatus: "DUPLICATE",
-      });
+      const { verification, scan } = await createVerificationAttempt(
+        painterId,
+        code,
+        "DUPLICATE"
+      );
 
       return res.status(200).json({
         success: true,
         verificationStatus: "DUPLICATE",
         message: "This code has already been verified",
         verification,
+        scan,
       });
     }
 
-    // QR blocked
-    if (qr.status === "Blocked") {
-      const verification = await PainterManualCode.create({
-        painter: painterId,
-        verificationCode: code,
-        verificationStatus: "INVALID",
-      });
+    if (qr.status !== "Unused") {
+      const { verification, scan } = await createVerificationAttempt(
+        painterId,
+        code,
+        "INVALID"
+      );
 
       return res.status(200).json({
         success: true,
         verificationStatus: "INVALID",
-        message: "This QR code is blocked",
+        message:
+          qr.status === "Blocked"
+            ? "This QR code is blocked"
+            : qr.status === "Expired"
+              ? "This QR code has expired"
+            : "This QR code is no longer available",
         verification,
+        scan,
       });
     }
 
     // QR expired
     if (qr.expiryDate && new Date(qr.expiryDate) < new Date()) {
-      const verification = await PainterManualCode.create({
-        painter: painterId,
-        verificationCode: code,
-        verificationStatus: "INVALID",
-      });
+      const { verification, scan } = await createVerificationAttempt(
+        painterId,
+        code,
+        "INVALID"
+      );
 
       return res.status(200).json({
         success: true,
         verificationStatus: "INVALID",
         message: "This QR code has expired",
         verification,
+        scan,
       });
     }
 
-    // Create manual verification record
-    const verification = await PainterManualCode.create({
-      painter: painterId,
-      verificationCode: code,
-      verificationStatus: "VALID",
-    });
+    const claimedQR = await QR.findOneAndUpdate(
+      {
+        _id: qr._id,
+        painter: painterId,
+        status: "Unused",
+        expiryDate: { $gte: new Date() },
+      },
+      { $set: { status: "Used" } },
+      { new: true }
+    );
 
-    // Create reward transaction
+    if (!claimedQR) {
+      const latestQR = await QR.findById(qr._id).select("status");
+      const wasUsed = latestQR?.status === "Used";
+      const status = wasUsed ? "DUPLICATE" : "INVALID";
+      const { verification, scan } = await createVerificationAttempt(
+        painterId,
+        code,
+        status
+      );
+
+      return res.status(200).json({
+        success: true,
+        verificationStatus: status,
+        message: wasUsed
+          ? "This code has already been verified"
+          : "This QR code is no longer available",
+        verification,
+        scan,
+      });
+    }
+
     const rewardTransaction = await RewardTransaction.create({
       user: painterId,
       userType: "PAINTER",
@@ -130,6 +181,7 @@ const verifyManualCode = async (req, res) => {
     // Find or create painter wallet
     let rewardWallet = await RewardWallet.findOne({
       user: painterId,
+      userType: "PAINTER",
     });
 
     if (!rewardWallet) {
@@ -149,9 +201,11 @@ const verifyManualCode = async (req, res) => {
       await rewardWallet.save();
     }
 
-    // Mark QR as used
-    qr.status = "Used";
-    await qr.save();
+    const { verification, scan } = await createVerificationAttempt(
+      painterId,
+      code,
+      "VALID"
+    );
 
     // Product details
     const product = qr.product || {};
@@ -164,9 +218,7 @@ const verifyManualCode = async (req, res) => {
       verification,
 
       // Scan Result data
-      scan: {
-        scanCode: qr.qrCode,
-      },
+      scan,
 
       product: {
         productName: product.productName || "-",
@@ -179,6 +231,7 @@ const verifyManualCode = async (req, res) => {
       },
 
       rewardPoints: qr.points,
+      cashReward: 0,
 
       rewardTransaction,
       rewardWallet,

@@ -1,9 +1,12 @@
 const PainterScan = require("../../models/painter/PainterScan");
 const PainterLead = require("../../models/painter/PainterLead");
 const Referral = require("../../models/painter/referralModel");
-const LoyaltyTier = require("../../models/painter/LoyaltyTier");
 const RewardWallet = require("../../models/superadmin/RewardWallet");
 const RewardTransaction = require("../../models/superadmin/RewardTransaction");
+const {
+  getActivePainterTiers,
+  getPainterTierState,
+} = require("../../utils/painterLoyaltyTiers");
 
 
 // =====================================================
@@ -265,108 +268,74 @@ const getMilestoneProgress = async (req, res) => {
         userType: "PAINTER",
       }).lean(),
 
-      LoyaltyTier.find({})
-        .sort({ minPoints: 1 })
-        .lean(),
+      getActivePainterTiers(),
     ]);
 
     const currentPoints =
       wallet?.currentPoints || 0;
 
-    const platinumTier = tiers.find(
-      (tier) => tier.name === "PLATINUM"
-    );
-
-    const platinumMinPoints =
-      platinumTier?.minPoints || 0;
-
-    const platinumProgress =
-      platinumMinPoints > 0
-        ? Math.min(
-            100,
-            Number(
-              (
-                (currentPoints / platinumMinPoints) *
-                100
-              ).toFixed(2)
-            )
-          )
-        : 0;
-
-    const currentTier =
-      tiers
-        .filter(
-          (tier) =>
-            currentPoints >= tier.minPoints &&
-            (
-              tier.maxPoints === null ||
-              tier.maxPoints === undefined ||
-              currentPoints <= tier.maxPoints
-            )
+    const { currentTier } = getPainterTierState(tiers, currentPoints);
+    const highestTier = tiers[tiers.length - 1] || null;
+    const topTierMinPoints = Number(highestTier?.minPoints || 0);
+    const topTierProgress = topTierMinPoints > 0
+      ? Math.min(
+          100,
+          Number(((currentPoints / topTierMinPoints) * 100).toFixed(2))
         )
-        .sort((a, b) => b.minPoints - a.minPoints)[0] ||
-      null;
+      : currentTier === highestTier && highestTier
+        ? 100
+        : 0;
+    const milestones = [
+      {
+        title: "50 Product Scans",
+        current: totalScans,
+        target: 50,
+        progress: Math.min(
+          100,
+          Number(((totalScans / 50) * 100).toFixed(2))
+        ),
+        completed: totalScans >= 50,
+      },
+      {
+        title: "100 Product Scans",
+        current: totalScans,
+        target: 100,
+        progress: Math.min(
+          100,
+          Number(((totalScans / 100) * 100).toFixed(2))
+        ),
+        completed: totalScans >= 100,
+      },
+      {
+        title: "5 Referrals Converted",
+        current: convertedReferrals,
+        target: 5,
+        progress: Math.min(
+          100,
+          Number(((convertedReferrals / 5) * 100).toFixed(2))
+        ),
+        completed: convertedReferrals >= 5,
+      },
+    ];
+
+    if (highestTier) {
+      milestones.push({
+        type: "LOYALTY_TIER",
+        title: highestTier.tierName,
+        current: currentPoints,
+        target: topTierMinPoints,
+        progress: topTierProgress,
+        completed: currentTier === highestTier,
+      });
+    }
 
     return res.status(200).json({
       success: true,
 
-      milestones: [
-        {
-          title: "50 Product Scans",
-          current: totalScans,
-          target: 50,
-          progress: Math.min(
-            100,
-            Number(
-              ((totalScans / 50) * 100).toFixed(2)
-            )
-          ),
-          completed: totalScans >= 50,
-        },
-
-        {
-          title: "100 Product Scans",
-          current: totalScans,
-          target: 100,
-          progress: Math.min(
-            100,
-            Number(
-              ((totalScans / 100) * 100).toFixed(2)
-            )
-          ),
-          completed: totalScans >= 100,
-        },
-
-        {
-          title: "5 Referrals Converted",
-          current: convertedReferrals,
-          target: 5,
-          progress: Math.min(
-            100,
-            Number(
-              (
-                (convertedReferrals / 5) *
-                100
-              ).toFixed(2)
-            )
-          ),
-          completed: convertedReferrals >= 5,
-        },
-
-        {
-          title: "Platinum Tier",
-          currentPoints,
-          targetPoints: platinumMinPoints,
-          progress: platinumProgress,
-          completed:
-            currentPoints >= platinumMinPoints &&
-            platinumMinPoints > 0,
-        },
-      ],
-
-      currentTier: currentTier?.name || "SILVER",
+      milestones,
+      currentTier: currentTier?.tierName || "-",
       currentPoints,
-      platinumMinPoints,
+      topTierMinPoints,
     });
   } catch (error) {
     console.error(

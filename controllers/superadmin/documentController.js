@@ -1,5 +1,7 @@
 const Document = require("../../models/superadmin/documentModel");
+const axios = require("axios");
 const path = require("path");
+const { canRoleDownloadDocument } = require("../../utils/documentAccess");
 
 // =====================================================
 // CREATE / UPLOAD DOCUMENT
@@ -454,12 +456,12 @@ exports.downloadDocument = async (req, res) => {
       });
     }
 
-    if (!document.accessTo.includes("SALES_TEAM")) {
-  return res.status(403).json({
-    success: false,
-    message: "You are not authorized to download this document",
-  });
-}
+    if (!canRoleDownloadDocument(req.user?.role, document.accessTo)) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to download this document",
+      });
+    }
 
     if (!document.fileUrl) {
       return res.status(404).json({
@@ -469,13 +471,36 @@ exports.downloadDocument = async (req, res) => {
     }
 
     if (/^https?:\/\//i.test(document.fileUrl)) {
+      const fileResponse = await axios.get(document.fileUrl, {
+        responseType: "stream",
+      });
+
       await Document.findByIdAndUpdate(document._id, {
         $inc: {
           downloadCount: 1,
         },
       });
 
-      return res.redirect(document.fileUrl);
+      if (fileResponse.headers["content-type"]) {
+        res.setHeader("Content-Type", fileResponse.headers["content-type"]);
+      }
+
+      res.attachment(document.fileName || "document");
+
+      fileResponse.data.on("error", (streamError) => {
+        console.error("Document stream error:", streamError);
+
+        if (!res.headersSent) {
+          res.status(502).json({
+            success: false,
+            message: "Failed to download document",
+          });
+        } else {
+          res.destroy(streamError);
+        }
+      });
+
+      return fileResponse.data.pipe(res);
     }
 
     const filePath = path.join(

@@ -14,7 +14,6 @@ const Order = require("./models/Order");
 const DailyCashReport = require("./models/DailyCashReport");
 const Employee = require("./models/employeeModel");
 const Scheme = require("./models/schemeModel");
-const LoyaltyTier = require("./models/loyaltyTierModel");
 const SystemSettings = require("./models/systemSettingsModel");
 const DocumentCategory = require("./models/documentCategoryModel");
 const Document = require("./models/documentModel");
@@ -436,38 +435,7 @@ async function seedData() {
   ]);
   console.log(`Seeded ${schemes.length} Schemes`);
 
-  // 8. SEED LOYALTY TIERS
-  await LoyaltyTier.deleteMany({});
-  const loyaltyTiers = await LoyaltyTier.create([
-    {
-      tierId: "TIER-01",
-      tierName: "Silver Partner",
-      minPoints: 0,
-      maxPoints: 5000,
-      multiplier: 1.0,
-      benefits: ["Basic cashback", "Standard support"],
-      description: "Entry-level loyalty tier for registered painters & contractors."
-    },
-    {
-      tierId: "TIER-02",
-      tierName: "Gold Champion",
-      minPoints: 5001,
-      maxPoints: 20000,
-      multiplier: 1.5,
-      benefits: ["1.5x Reward Points", "Priority Dispatch", "Annual Gift Hamper"],
-      description: "Mid-tier rewards for high-volume painters."
-    },
-    {
-      tierId: "TIER-03",
-      tierName: "Platinum Legend",
-      minPoints: 20001,
-      maxPoints: 100000,
-      multiplier: 2.0,
-      benefits: ["2x Points", "VIP Support", "Fully Sponsored Trip"],
-      description: "Premium tier for top performing partners."
-    }
-  ]);
-  console.log(`Seeded ${loyaltyTiers.length} Loyalty Tiers`);
+  // 8. Loyalty tiers are configured by admins and are not overwritten by demo seeding.
 
   // 9. SEED DAILY CASH REPORT
   await DailyCashReport.deleteMany({});

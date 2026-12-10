@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 
 const upload = require("../../middleware/uploadMiddleware");
+const authMiddleware = require("../../middleware/authMiddleware");
 
 const {
   createDocument,
@@ -71,6 +72,6 @@ router.delete("/:id", deleteDocument);
 // =====================================================
 // DOWNLOAD DOCUMENT
 // =====================================================
-router.get("/:id/download", downloadDocument);
+router.get("/:id/download", authMiddleware, downloadDocument);
 
 module.exports = router;

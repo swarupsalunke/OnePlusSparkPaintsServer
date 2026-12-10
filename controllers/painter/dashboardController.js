@@ -3,6 +3,7 @@ const RewardTransaction = require("../../models/superadmin/RewardTransaction");
 const User = require("../../models/superadmin/User");
 const Scheme = require("../../models/superadmin/schemeModel");
 const PainterScan = require("../../models/painter/PainterScan");
+const PainterBarcodeScan = require("../../models/painter/PainterBarcodeScan");
 
 // ==========================================
 // GET PAINTER DASHBOARD
@@ -59,10 +60,19 @@ const getPainterDashboard = async (req, res) => {
     // PRODUCT SCANS
     // ==========================================
 
-    const productScans = await PainterScan.countDocuments({
-      painter: painterId,
-      scanStatus: "VALID",
-    });
+    const [legacyProductScans, barcodeProductScans] =
+      await Promise.all([
+        PainterScan.countDocuments({
+          painter: painterId,
+          scanStatus: "VALID",
+        }),
+        PainterBarcodeScan.countDocuments({
+          painter: painterId,
+          scanStatus: "VALID",
+        }),
+      ]);
+    const productScans =
+      legacyProductScans + barcodeProductScans;
 
     // ==========================================
     // RECENT REWARD TRANSACTIONS
@@ -110,7 +120,7 @@ const getPainterDashboard = async (req, res) => {
         rewardType: "POINTS",
         transactionType: "ADD",
         status: {
-          $nin: ["REJECTED", "REVERSED"],
+          $in: ["APPROVED", "RELEASED", "COMPLETED"],
         },
         createdAt: {
           $gte: monthlyStartDate,

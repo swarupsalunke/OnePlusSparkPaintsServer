@@ -1,4 +1,34 @@
 const Scheme = require("../../models/superadmin/schemeModel");
+const PainterSchemeClaim = require("../../models/painter/PainterSchemeClaim");
+
+const validatePainterSchemeSettings = ({
+  applicableTo,
+  schemeType,
+  scanTarget,
+  eligibilityRequirement,
+  rewardAmount,
+}) => {
+  if (!["PAINTERS", "BOTH"].includes(applicableTo)) {
+    return null;
+  }
+
+  if (!Number.isInteger(Number(scanTarget)) || Number(scanTarget) < 1) {
+    return "Painter schemes require a whole-number scan target greater than zero";
+  }
+
+  if (!["ACTIVE_PAINTER", "KYC_APPROVED"].includes(eligibilityRequirement)) {
+    return "Select the painter eligibility requirement";
+  }
+
+  if (
+    ["REWARD", "CASHBACK"].includes(schemeType) &&
+    (!Number.isFinite(Number(rewardAmount)) || Number(rewardAmount) <= 0)
+  ) {
+    return "Reward and cashback schemes require an amount greater than zero";
+  }
+
+  return null;
+};
 
 // Generate Scheme ID
 const generateSchemeId = async () => {
@@ -46,6 +76,10 @@ exports.createScheme = async (req, res) => {
       startDate,
       endDate,
       termsAndConditions,
+      scanTarget,
+      eligibilityRequirement,
+      allowRepeatClaims,
+      rewardAmount,
     } = req.body;
 
     // Required fields validation
@@ -68,6 +102,20 @@ exports.createScheme = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "End date cannot be before start date",
+      });
+    }
+
+    const settingsError = validatePainterSchemeSettings({
+      applicableTo,
+      schemeType,
+      scanTarget,
+      eligibilityRequirement,
+      rewardAmount,
+    });
+    if (settingsError) {
+      return res.status(400).json({
+        success: false,
+        message: settingsError,
       });
     }
 
@@ -115,6 +163,19 @@ exports.createScheme = async (req, res) => {
       termsAndConditions: termsAndConditions
         ? termsAndConditions.trim()
         : "",
+      scanTarget: ["PAINTERS", "BOTH"].includes(applicableTo)
+        ? Number(scanTarget)
+        : undefined,
+      eligibilityRequirement: ["PAINTERS", "BOTH"].includes(applicableTo)
+        ? eligibilityRequirement
+        : undefined,
+      allowRepeatClaims:
+        allowRepeatClaims === true || allowRepeatClaims === "true",
+      rewardAmount:
+        ["REWARD", "CASHBACK"].includes(schemeType) &&
+        ["PAINTERS", "BOTH"].includes(applicableTo)
+          ? Number(rewardAmount)
+          : undefined,
       status,
     });
 
@@ -125,6 +186,13 @@ exports.createScheme = async (req, res) => {
     });
   } catch (error) {
     console.error("Create scheme error:", error);
+
+    if (error.name === "ValidationError") {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
 
     // Duplicate key error
     if (error.code === 11000) {
@@ -276,6 +344,10 @@ exports.updateScheme = async (req, res) => {
       startDate,
       endDate,
       termsAndConditions,
+      scanTarget,
+      eligibilityRequirement,
+      allowRepeatClaims,
+      rewardAmount,
     } = req.body;
 
     if (
@@ -317,6 +389,37 @@ exports.updateScheme = async (req, res) => {
       scheme.termsAndConditions = termsAndConditions;
     }
 
+    if (scanTarget !== undefined) {
+      scheme.scanTarget = scanTarget;
+    }
+
+    if (eligibilityRequirement !== undefined) {
+      scheme.eligibilityRequirement = eligibilityRequirement;
+    }
+
+    if (allowRepeatClaims !== undefined) {
+      scheme.allowRepeatClaims =
+        allowRepeatClaims === true || allowRepeatClaims === "true";
+    }
+
+    if (rewardAmount !== undefined) {
+      scheme.rewardAmount = rewardAmount;
+    }
+
+    const settingsError = validatePainterSchemeSettings({
+      applicableTo: scheme.applicableTo,
+      schemeType: scheme.schemeType,
+      scanTarget: scheme.scanTarget,
+      eligibilityRequirement: scheme.eligibilityRequirement,
+      rewardAmount: scheme.rewardAmount,
+    });
+    if (settingsError) {
+      return res.status(400).json({
+        success: false,
+        message: settingsError,
+      });
+    }
+
     if (req.files?.banner) {
       scheme.banner = req.files.banner[0].path;
     }
@@ -340,6 +443,13 @@ exports.updateScheme = async (req, res) => {
   } catch (error) {
     console.error("Update scheme error:", error);
 
+    if (error.name === "ValidationError") {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
+
     res.status(500).json({
       success: false,
       message: "Failed to update scheme",
@@ -352,6 +462,16 @@ exports.updateScheme = async (req, res) => {
 // Delete Scheme
 exports.deleteScheme = async (req, res) => {
   try {
+    const hasClaims = await PainterSchemeClaim.exists({
+      scheme: req.params.id,
+    });
+    if (hasClaims) {
+      return res.status(409).json({
+        success: false,
+        message: "Schemes with painter claims cannot be deleted",
+      });
+    }
+
     const scheme = await Scheme.findByIdAndDelete(req.params.id);
 
     if (!scheme) {

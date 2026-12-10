@@ -25,6 +25,17 @@ const redemptionRequestSchema = new mongoose.Schema(
       type: Number,
       required: true,
       min: 0,
+      validate: {
+        validator(value) {
+          return (
+            Number.isFinite(value) &&
+            value > 0 &&
+            (this.rewardType !== "POINTS" ||
+              Number.isInteger(value))
+          );
+        },
+        message: "Requested amount must be positive and points must be whole numbers",
+      },
     },
 
     payoutAccount: {

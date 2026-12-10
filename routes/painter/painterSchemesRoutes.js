@@ -5,6 +5,11 @@ const {
   getPainterSchemeById,
   downloadPainterSchemePdf,
 } = require("../../controllers/painter/painterSchemesController");
+const {
+  getPainterSchemeClaimProgress,
+  getPainterSchemeClaims,
+  createPainterSchemeClaim,
+} = require("../../controllers/painter/painterSchemeClaimController");
 
 const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
@@ -20,8 +25,27 @@ router.get(
   getPainterSchemes
 );
 
+router.get(
+  "/claims",
+  authMiddleware,
+  roleMiddleware("PAINTER"),
+  getPainterSchemeClaims
+);
 
-// Get Single Painter Scheme
+router.post(
+  "/:id/claims",
+  authMiddleware,
+  roleMiddleware("PAINTER"),
+  createPainterSchemeClaim
+);
+
+router.get(
+  "/:id/progress",
+  authMiddleware,
+  roleMiddleware("PAINTER"),
+  getPainterSchemeClaimProgress
+);
+
 router.get(
   "/:id",
   authMiddleware,

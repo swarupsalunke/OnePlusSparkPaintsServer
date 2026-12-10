@@ -17,18 +17,38 @@ const getPainterRedemptionDashboard = async (req, res) => {
     }
 
     // Get painter wallet
-    const wallet = await RewardWallet.findOne({
-      user: painterId,
-      userType: "PAINTER",
-    }).lean();
-
-    // Get recent redemption requests
-    const recentRedemptions = await RedemptionRequest.find({
-      painter: painterId,
-    })
-      .sort({ createdAt: -1 })
-      .limit(5)
-      .lean();
+    const [
+      wallet,
+      recentRedemptions,
+      pendingRequestCount,
+      completedRequestCount,
+    ] = await Promise.all([
+      RewardWallet.findOne({
+        user: painterId,
+        userType: "PAINTER",
+      }).lean(),
+      RedemptionRequest.find({
+        painter: painterId,
+      })
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .lean(),
+      RedemptionRequest.countDocuments({
+        painter: painterId,
+        status: {
+          $in: [
+            "PENDING",
+            "UNDER_VERIFICATION",
+            "APPROVED",
+            "PROCESSED",
+          ],
+        },
+      }),
+      RedemptionRequest.countDocuments({
+        painter: painterId,
+        status: "COMPLETED",
+      }),
+    ]);
 
     return res.status(200).json({
       success: true,
@@ -38,6 +58,8 @@ const getPainterRedemptionDashboard = async (req, res) => {
         cashRewards: wallet?.currentCashBalance || 0,
         pending: wallet?.pendingRewards || 0,
         redeemed: wallet?.redeemedAmount || 0,
+        pendingRequestCount,
+        completedRequestCount,
       },
 
       recentRedemptions: recentRedemptions.map(

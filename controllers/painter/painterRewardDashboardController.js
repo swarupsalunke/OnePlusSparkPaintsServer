@@ -1,6 +1,10 @@
 const RewardWallet = require("../../models/superadmin/RewardWallet");
 const RewardTransaction = require("../../models/superadmin/RewardTransaction");
 
+const CREDIT_TRANSACTION_TYPES = new Set(["ADD", "APPROVE", "RELEASE"]);
+const POSTED_STATUSES = new Set(["RELEASED", "COMPLETED"]);
+const PENDING_STATUSES = new Set(["PENDING", "APPROVED"]);
+
 /* =====================================================
    GET PAINTER REWARD DASHBOARD
    ===================================================== */
@@ -43,11 +47,44 @@ const getPainterRewardDashboard = async (req, res) => {
        SUMMARY
     ===================================================== */
 
+    const lifetimePointsEarned = transactions
+      .filter(
+        (transaction) =>
+          transaction.rewardType === "POINTS" &&
+          CREDIT_TRANSACTION_TYPES.has(transaction.transactionType) &&
+          POSTED_STATUSES.has(transaction.status)
+      )
+      .reduce(
+        (total, transaction) =>
+          total + (Number(transaction.points) || 0),
+        0
+      );
+    const lifetimeCashEarned = transactions
+      .filter(
+        (transaction) =>
+          transaction.rewardType === "CASH" &&
+          CREDIT_TRANSACTION_TYPES.has(transaction.transactionType) &&
+          POSTED_STATUSES.has(transaction.status)
+      )
+      .reduce(
+        (total, transaction) =>
+          total + (Number(transaction.cashAmount) || 0),
+        0
+      );
+    const pendingCreditCount = transactions.filter(
+      (transaction) =>
+        CREDIT_TRANSACTION_TYPES.has(transaction.transactionType) &&
+        PENDING_STATUSES.has(transaction.status)
+    ).length;
+
     const summary = {
       availablePoints: wallet?.currentPoints || 0,
       cashRewards: wallet?.currentCashBalance || 0,
       pendingRewards: wallet?.pendingRewards || 0,
       lifetimeRewards: wallet?.lifetimeEarnings || 0,
+      pendingCreditCount,
+      lifetimePointsEarned,
+      lifetimeCashEarned,
     };
 
     /* =====================================================
@@ -95,13 +132,11 @@ const getPainterRewardDashboard = async (req, res) => {
         are included.
       */
 
-      const validStatuses = [
-        "APPROVED",
-        "RELEASED",
-        "COMPLETED",
-      ];
-
-      if (!validStatuses.includes(transaction.status)) {
+      if (
+        transaction.rewardType !== "POINTS" ||
+        !CREDIT_TRANSACTION_TYPES.has(transaction.transactionType) ||
+        !POSTED_STATUSES.has(transaction.status)
+      ) {
         return;
       }
 
@@ -121,25 +156,26 @@ const getPainterRewardDashboard = async (req, res) => {
     let pendingTotal = 0;
 
     transactions.forEach((transaction) => {
-      const points = Number(transaction.points) || 0;
-      const cash = Number(transaction.cashAmount) || 0;
-
-      if (transaction.status === "PENDING") {
-        pendingTotal += points + cash;
+      if (
+        !["ADD", "APPROVE", "RELEASE"].includes(
+          transaction.transactionType
+        )
+      ) {
         return;
       }
 
-      if (
-        ["APPROVED", "RELEASED", "COMPLETED"].includes(
-          transaction.status
-        )
-      ) {
+      if (PENDING_STATUSES.has(transaction.status)) {
+        pendingTotal += 1;
+        return;
+      }
+
+      if (POSTED_STATUSES.has(transaction.status)) {
         if (transaction.rewardType === "POINTS") {
-          pointsTotal += points;
+          pointsTotal += 1;
         }
 
         if (transaction.rewardType === "CASH") {
-          cashTotal += cash;
+          cashTotal += 1;
         }
       }
     });

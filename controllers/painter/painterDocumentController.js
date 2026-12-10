@@ -49,6 +49,11 @@ exports.getPainterDocumentCategories = async (req, res) => {
                 label: "Marketing Material",
                 documents: [],
             },
+            {
+                value: "CUSTOM",
+                label: "Custom Documents",
+                documents: [],
+            },
         ];
 
         documents.forEach((document) => {
@@ -64,6 +69,7 @@ exports.getPainterDocumentCategories = async (req, res) => {
                     fileUrl: document.fileUrl,
                     fileType: document.fileType,
                     fileSize: document.fileSize,
+                    customCategory: document.customCategory,
                     description: document.description,
                     downloadCount: document.downloadCount,
                     createdAt: document.createdAt,

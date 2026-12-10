@@ -2,6 +2,7 @@ const PainterBarcodeScan = require("../../models/painter/PainterBarcodeScan");
 const Product = require("../../models/superadmin/Product");
 const ManufacturingBatch = require("../../models/superadmin/ManufacturingBatch");
 const RewardTransaction = require("../../models/superadmin/RewardTransaction");
+const QR = require("../../models/superadmin/QR");
 
 // GET /api/painter/product-verification/:scanCode
 const getProductVerification = async (req, res) => {
@@ -42,11 +43,17 @@ const getProductVerification = async (req, res) => {
       });
     }
 
-    // Find product using barcode
-    const product = await Product.findOne({
-      barcode: code,
-      status: "ACTIVE",
-    });
+    const [barcodeProduct, qr] = await Promise.all([
+      Product.findOne({
+        barcode: code,
+        status: "ACTIVE",
+      }),
+      QR.findOne({
+        qrCode: code,
+        painter: painterId,
+      }).populate("product"),
+    ]);
+    const product = barcodeProduct || qr?.product;
 
     if (!product) {
       return res.status(200).json({
@@ -112,7 +119,8 @@ const getProductVerification = async (req, res) => {
 
         checks: {
           qrAuthenticity:
-            product.barcode === code
+            scan.scanStatus === "VALID" &&
+            (product.barcode === code || qr?.qrCode === code)
               ? "Passed"
               : "Failed",
 

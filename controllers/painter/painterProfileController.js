@@ -1,5 +1,10 @@
 const PainterProfile = require("../../models/painter/PainterProfile");
 const User = require("../../models/superadmin/User");
+const RewardWallet = require("../../models/superadmin/RewardWallet");
+const {
+  getActivePainterTiers,
+  getPainterTierState,
+} = require("../../utils/painterLoyaltyTiers");
 
 const getMyProfile = async (req, res) => {
   try {
@@ -19,9 +24,21 @@ const getMyProfile = async (req, res) => {
     const user = await User.findById(painterId)
       .select("status kycStatus kycRemarks")
       .lean();
+    const [wallet, tiers] = await Promise.all([
+      RewardWallet.findOne({
+        user: painterId,
+        userType: "PAINTER",
+      }).lean(),
+      getActivePainterTiers(),
+    ]);
+    const { currentTier } = getPainterTierState(
+      tiers,
+      wallet?.currentPoints || 0
+    );
 
     const kycStatus = user?.kycStatus || "NOT_SUBMITTED";
     const profileData = profile.toObject();
+    profileData.tier = currentTier?.tierName || "-";
     profileData.kycStatus = kycStatus;
     profileData.accountStatus = user?.status || "ACTIVE";
     profileData.kycRemarks = user?.kycRemarks || "";
@@ -65,7 +82,6 @@ const createPainterProfile = async (req, res) => {
       profileImage,
       city,
       serviceableArea,
-      tier,
       kycStatus,
       joinedAt,
     } = req.body;
@@ -85,7 +101,6 @@ const createPainterProfile = async (req, res) => {
       profileImage,
       city,
       serviceableArea,
-      tier,
       kycStatus,
       joinedAt,
     });

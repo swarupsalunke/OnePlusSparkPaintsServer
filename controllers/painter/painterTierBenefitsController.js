@@ -1,4 +1,4 @@
-const LoyaltyTier = require("../../models/painter/LoyaltyTier");
+const { getActivePainterTiers } = require("../../utils/painterLoyaltyTiers");
 
 // ==========================================
 // GET PAINTER TIER BENEFITS
@@ -7,12 +7,7 @@ const LoyaltyTier = require("../../models/painter/LoyaltyTier");
 
 const getPainterTierBenefits = async (req, res) => {
   try {
-    const tiers = await LoyaltyTier.find({
-      applicableTo: "PAINTER",
-      status: "ACTIVE",
-    })
-      .sort({ level: 1 })
-      .lean();
+    const tiers = await getActivePainterTiers();
 
     const benefitKeys = [
       "higherRewardPoints",

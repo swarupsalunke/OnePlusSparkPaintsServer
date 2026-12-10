@@ -1,5 +1,6 @@
 const RewardTransaction = require("../../models/superadmin/RewardTransaction");
 const Product = require("../../models/superadmin/Product");
+const QR = require("../../models/superadmin/QR");
 
 const getPainterRewardHistory = async (req, res) => {
   try {
@@ -23,9 +24,17 @@ const getPainterRewardHistory = async (req, res) => {
         let product = null;
 
         if (transaction.reference) {
-          product = await Product.findOne({
+          const barcodeProduct = await Product.findOne({
             barcode: transaction.reference,
           }).select("productName");
+          if (barcodeProduct) {
+            product = barcodeProduct;
+          } else {
+            const qr = await QR.findOne({
+              qrCode: transaction.reference,
+            }).populate("product", "productName");
+            product = qr?.product || null;
+          }
         }
 
         let value = 0;

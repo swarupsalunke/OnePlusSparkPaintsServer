@@ -44,11 +44,6 @@ const painterProfileSchema = new mongoose.Schema(
       default: "",
     },
 
-    tier: {
-      type: String,
-      default: "Silver Painter",
-    },
-
     kycStatus: {
       type: String,
       enum: ["Pending", "Verified", "Rejected"],

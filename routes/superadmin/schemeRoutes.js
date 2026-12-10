@@ -9,9 +9,16 @@ const {
   updateScheme,
   deleteScheme,
 } = require("../../controllers/superadmin/schemeController");
+const {
+  getPainterSchemeClaims,
+  reviewPainterSchemeClaim,
+} = require("../../controllers/superadmin/painterSchemeClaimController");
+const authMiddleware = require("../../middleware/authMiddleware");
+const roleMiddleware = require("../../middleware/roleMiddleware");
 
 const router = express.Router();
 
+router.use(authMiddleware, roleMiddleware("SUPER_ADMIN"));
 
 const upload = multer({
   storage: createCloudinaryStorage("oneplussparkpaints/schemes"),
@@ -38,6 +45,8 @@ router.post(
 // Get All Schemes
 router.get("/", getAllSchemes);
 
+router.get("/claims", getPainterSchemeClaims);
+router.patch("/claims/:id/review", reviewPainterSchemeClaim);
 
 // Get Single Scheme
 router.get("/:id", getSchemeById);
@@ -62,6 +71,5 @@ router.put(
 
 // Delete Scheme
 router.delete("/:id", deleteScheme);
-
 
 module.exports = router;

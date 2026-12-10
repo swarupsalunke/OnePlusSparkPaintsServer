@@ -1,5 +1,8 @@
 const RewardWallet = require("../../models/superadmin/RewardWallet");
-const LoyaltyTier = require("../../models/painter/LoyaltyTier");
+const {
+  getActivePainterTiers,
+  getPainterTierState,
+} = require("../../utils/painterLoyaltyTiers");
 
 // ==========================================
 // GET PAINTER LOYALTY DASHBOARD
@@ -27,12 +30,7 @@ const getPainterLoyaltyDashboard = async (req, res) => {
 
     const currentPoints = wallet?.currentPoints || 0;
 
-    const tiers = await LoyaltyTier.find({
-      applicableTo: "PAINTER",
-      status: "ACTIVE",
-    })
-      .sort({ level: 1 })
-      .lean();
+    const tiers = await getActivePainterTiers();
 
     if (!tiers.length) {
       return res.status(200).json({
@@ -49,52 +47,12 @@ const getPainterLoyaltyDashboard = async (req, res) => {
       });
     }
 
-    // Current tier based on highest level
-    // whose minimum purchase requirement is satisfied.
-    let currentTier = tiers[0];
-
-    for (const tier of tiers) {
-      if (currentPoints >= tier.minPurchase) {
-        currentTier = tier;
-      }
-    }
-
-    const currentIndex = tiers.findIndex(
-      (tier) => tier._id.toString() === currentTier._id.toString()
-    );
-
-    const nextTier =
-      currentIndex >= 0 && currentIndex < tiers.length - 1
-        ? tiers[currentIndex + 1]
-        : null;
-
-    let achievementPercentage = 100;
-    let tierProgress = 100;
-    let nextTierTarget = 0;
-
-    if (nextTier) {
-      nextTierTarget = nextTier.minPurchase;
-
-      const currentTierTarget = currentTier.minPurchase;
-
-      const range =
-        nextTierTarget - currentTierTarget;
-
-      const achieved =
-        currentPoints - currentTierTarget;
-
-      achievementPercentage =
-        range > 0
-          ? Math.round((achieved / range) * 100)
-          : 0;
-
-      achievementPercentage = Math.max(
-        0,
-        Math.min(100, achievementPercentage)
-      );
-
-      tierProgress = achievementPercentage;
-    }
+    const {
+      currentTier,
+      nextTier,
+      nextTierTarget,
+      achievementPercentage,
+    } = getPainterTierState(tiers, currentPoints);
 
     return res.status(200).json({
       success: true,
@@ -105,7 +63,7 @@ const getPainterLoyaltyDashboard = async (req, res) => {
         nextTier: nextTier?.tierName || "-",
         nextTierTarget,
         achievementPercentage,
-        tierProgress,
+        tierProgress: achievementPercentage,
       },
 
       tiers: tiers.map((tier) => ({
@@ -114,6 +72,8 @@ const getPainterLoyaltyDashboard = async (req, res) => {
         level: tier.level,
         tierType: tier.tierType,
         applicableTo: tier.applicableTo,
+        minPoints: tier.minPoints,
+        maxPoints: tier.maxPoints,
         minPurchase: tier.minPurchase,
         rewardPointsMultiplier: tier.rewardPointsMultiplier,
         cashbackPercentage: tier.cashbackPercentage,

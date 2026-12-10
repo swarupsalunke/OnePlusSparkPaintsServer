@@ -1,5 +1,9 @@
 const PainterProfile = require("../../models/painter/PainterProfile");
 const RewardWallet = require("../../models/superadmin/RewardWallet");
+const {
+  getActivePainterTiers,
+  getPainterTierState,
+} = require("../../utils/painterLoyaltyTiers");
 
 const getPainterProfilePreview = async (req, res) => {
   try {
@@ -16,7 +20,13 @@ const getPainterProfilePreview = async (req, res) => {
 
     const wallet = await RewardWallet.findOne({
       user: painterId,
+      userType: "PAINTER",
     });
+    const tiers = await getActivePainterTiers();
+    const { currentTier } = getPainterTierState(
+      tiers,
+      wallet?.currentPoints || 0
+    );
 
     const shareCode = `PAINTER-${String(painterId).slice(-6).toUpperCase()}`;
 
@@ -26,7 +36,7 @@ const getPainterProfilePreview = async (req, res) => {
         painterId: profile.painterId,
         name: profile.name,
         profileImage: profile.profileImage,
-        tier: profile.tier,
+        tier: currentTier?.tierName || "-",
         rewardsEarned: wallet ? wallet.lifetimeEarnings : 0,
         joinedAt: profile.joinedAt,
         shareCode,

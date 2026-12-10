@@ -22,7 +22,18 @@ const getPainterRewardTransactionHistory = async (req, res) => {
       .sort({ createdAt: -1 })
       .lean();
 
+    const transactionsById = new Map(
+      transactions.map((transaction) => [
+        String(transaction._id),
+        transaction,
+      ])
+    );
+
     const history = transactions.map((transaction) => {
+      const sourceTransaction =
+        transaction.transactionType === "REVERSE"
+          ? transactionsById.get(String(transaction.reference))
+          : null;
       let amount = 0;
 
       if (transaction.rewardType === "POINTS") {
@@ -31,11 +42,13 @@ const getPainterRewardTransactionHistory = async (req, res) => {
         amount = Number(transaction.cashAmount || 0);
       }
 
-      if (
-        transaction.transactionType === "DEDUCT" ||
-        transaction.transactionType === "REVERSE"
-      ) {
+      if (transaction.transactionType === "DEDUCT") {
         amount = -Math.abs(amount);
+      } else if (transaction.transactionType === "REVERSE") {
+        amount =
+          sourceTransaction?.transactionType === "DEDUCT"
+            ? Math.abs(amount)
+            : -Math.abs(amount);
       }
 
       return {

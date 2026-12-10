@@ -1,5 +1,6 @@
 const PainterBarcodeScan = require("../../models/painter/PainterBarcodeScan");
 const Product = require("../../models/superadmin/Product");
+const QR = require("../../models/superadmin/QR");
 const RewardTransaction = require("../../models/superadmin/RewardTransaction");
 
 // GET /api/painter/scan-history
@@ -23,23 +24,27 @@ const getPainterScanHistory = async (req, res) => {
 
     const history = await Promise.all(
       scans.map(async (scan) => {
-        const product = await Product.findOne({
-          barcode: scan.scanCode,
-        }).select("productName");
-
-        const rewardTransaction = await RewardTransaction.findOne({
-          user: painterId,
-          userType: "PAINTER",
-          rewardType: "POINTS",
-          transactionType: "ADD",
-          reference: scan.scanCode,
-        }).sort({ createdAt: -1 });
-
-        let reward = 0;
-
-        if (rewardTransaction) {
-          reward = rewardTransaction.points || 0;
-        }
+        const [product, qr, pointsTransaction, cashTransaction] =
+          await Promise.all([
+            Product.findOne({ barcode: scan.scanCode }).select("productName"),
+            QR.findOne({ qrCode: scan.scanCode })
+              .populate("product", "productName")
+              .select("product"),
+            RewardTransaction.findOne({
+              user: painterId,
+              userType: "PAINTER",
+              rewardType: "POINTS",
+              transactionType: "ADD",
+              reference: scan.scanCode,
+            }).sort({ createdAt: -1 }),
+            RewardTransaction.findOne({
+              user: painterId,
+              userType: "PAINTER",
+              rewardType: "CASH",
+              transactionType: "ADD",
+              reference: scan.scanCode,
+            }).sort({ createdAt: -1 }),
+          ]);
 
         let status = "Invalid";
 
@@ -52,9 +57,10 @@ const getPainterScanHistory = async (req, res) => {
         return {
           id: scan._id,
           dateTime: scan.createdAt,
-          product: product?.productName || "-",
+          product: product?.productName || qr?.product?.productName || "-",
           code: scan.scanCode,
-          reward,
+          rewardPoints: pointsTransaction?.points || 0,
+          cashReward: cashTransaction?.cashAmount || 0,
           status,
         };
       })

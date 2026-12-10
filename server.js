@@ -83,7 +83,6 @@ const painterRedemptionStatusRoutes = require("./routes/painter/painterRedemptio
 const painterLoyaltyDashboardRoutes = require("./routes/painter/painterLoyaltyDashboardRoutes");
 const painterTierProgressRoutes = require("./routes/painter/painterTierProgressRoutes");
 const painterTierBenefitsRoutes = require("./routes/painter/painterTierBenefitsRoutes");
-const painterSchemeRoutes = require("./routes/painter/painterSchemeRoutes");
 const painterSchemesRoutes = require("./routes/painter/painterSchemesRoutes");
 const painterOffersRoutes = require("./routes/painter/painterOffersRoutes");
 const painterNotificationsRoutes = require("./routes/painter/painterNotificationRoutes");
@@ -373,7 +372,6 @@ app.use("/api/painter/redemption-status", painterRedemptionStatusRoutes);
 app.use("/api/painter/loyalty-dashboard", painterLoyaltyDashboardRoutes);
 app.use("/api/painter/tier-progress", painterTierProgressRoutes);
 app.use("/api/painter/tier-benefits", painterTierBenefitsRoutes);
-app.use("/api/painter/schemes", painterSchemeRoutes);
 app.use("/api/painter/schemes", painterSchemesRoutes);
 app.use("/api/painter/offers", painterOffersRoutes);
 app.use("/api/painter/notifications", painterNotificationsRoutes);

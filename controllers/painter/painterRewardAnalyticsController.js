@@ -1,4 +1,19 @@
 const RewardTransaction = require("../../models/superadmin/RewardTransaction");
+const PainterBarcodeScan = require("../../models/painter/PainterBarcodeScan");
+
+const CREDIT_TRANSACTION_TYPES = new Set([
+  "ADD",
+  "APPROVE",
+  "RELEASE",
+]);
+const CREDIT_STATUSES = new Set(["RELEASED", "COMPLETED"]);
+
+const getMonthKey = (date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+
+const isPostedCredit = (transaction) =>
+  CREDIT_TRANSACTION_TYPES.has(transaction.transactionType) &&
+  CREDIT_STATUSES.has(transaction.status);
 
 const getPainterRewardAnalytics = async (req, res) => {
   try {
@@ -15,152 +30,155 @@ const getPainterRewardAnalytics = async (req, res) => {
     }
 
     const now = new Date();
-
-    // Last 6 months including current month
     const monthlyStart = new Date(
       now.getFullYear(),
       now.getMonth() - 5,
       1
     );
+    const last30DaysStart = new Date(
+      now.getTime() - 30 * 24 * 60 * 60 * 1000
+    );
 
-    const transactions = await RewardTransaction.find({
-      user: painterId,
-      userType: "PAINTER",
-      createdAt: {
-        $gte: monthlyStart,
-        $lte: now,
-      },
-    })
-      .sort({ createdAt: 1 })
-      .lean();
+    const [transactions, scanRecords] = await Promise.all([
+      RewardTransaction.find({
+        user: painterId,
+        userType: "PAINTER",
+        rewardType: "POINTS",
+        transactionType: {
+          $in: ["ADD", "APPROVE", "RELEASE", "DEDUCT", "REVERSE"],
+        },
+        createdAt: { $lte: now },
+      })
+        .select("points transactionType status reference description createdAt")
+        .lean(),
+      PainterBarcodeScan.find({
+        painter: painterId,
+        scanStatus: "VALID",
+        createdAt: { $gte: monthlyStart, $lte: now },
+      })
+        .select("scanCode createdAt")
+        .lean(),
+    ]);
 
-    const monthlyData = [];
+    const monthlyRewards = [];
+    const rewardsByMonth = new Map();
+    const scansByMonth = new Map();
 
-    for (let i = 5; i >= 0; i--) {
-      const date = new Date(
+    for (let offset = 5; offset >= 0; offset -= 1) {
+      const monthDate = new Date(
         now.getFullYear(),
-        now.getMonth() - i,
+        now.getMonth() - offset,
         1
       );
-
-      monthlyData.push({
-        month: date.toLocaleString("en-US", {
-          month: "short",
-        }),
-        year: date.getFullYear(),
+      const key = getMonthKey(monthDate);
+      const monthData = {
+        month: monthDate.toLocaleString("en-US", { month: "short" }),
+        year: monthDate.getFullYear(),
         rewardsEarned: 0,
+      };
+
+      monthlyRewards.push(monthData);
+      rewardsByMonth.set(key, monthData);
+      scansByMonth.set(key, {
+        month: monthData.month,
+        year: monthData.year,
         scans: 0,
       });
     }
 
-    transactions.forEach((transaction) => {
-      const transactionDate = new Date(
-        transaction.createdAt
-      );
-
-      const monthIndex = monthlyData.findIndex(
-        (item) =>
-          item.month ===
-            transactionDate.toLocaleString("en-US", {
-              month: "short",
-            }) &&
-          item.year === transactionDate.getFullYear()
-      );
-
-      if (monthIndex === -1) {
-        return;
+    for (const transaction of transactions) {
+      if (!isPostedCredit(transaction) || !transaction.createdAt) {
+        continue;
       }
 
-      const points = Number(transaction.points || 0);
-
-      const isRewardCredit =
-        transaction.transactionType === "ADD" ||
-        transaction.transactionType === "APPROVE" ||
-        transaction.transactionType === "RELEASE";
-
-      if (isRewardCredit) {
-        monthlyData[monthIndex].rewardsEarned += points;
-        monthlyData[monthIndex].scans += 1;
+      const date = new Date(transaction.createdAt);
+      const month = rewardsByMonth.get(getMonthKey(date));
+      if (month) {
+        month.rewardsEarned += Number(transaction.points) || 0;
       }
-    });
+    }
 
-    // Last 30 days
-    const last30DaysStart = new Date();
-    last30DaysStart.setDate(
-      last30DaysStart.getDate() - 30
+    const scansByCode = new Map();
+    for (const scan of scanRecords) {
+      const current = scansByCode.get(scan.scanCode);
+      if (
+        !current ||
+        new Date(scan.createdAt) < new Date(current.createdAt)
+      ) {
+        scansByCode.set(scan.scanCode, scan);
+      }
+    }
+
+    const scans = Array.from(scansByCode.values());
+    for (const scan of scans) {
+      const month = scansByMonth.get(getMonthKey(new Date(scan.createdAt)));
+      if (month) {
+        month.scans += 1;
+      }
+    }
+
+    const monthlyScans = Array.from(scansByMonth.values());
+    const recentScans = scans.filter(
+      (scan) => new Date(scan.createdAt) >= last30DaysStart
     );
-
-    const last30DaysTransactions =
-      transactions.filter(
-        (transaction) =>
-          new Date(transaction.createdAt) >=
-          last30DaysStart
-      );
-
-    const last30DaysRewards =
-      last30DaysTransactions.filter(
-        (transaction) =>
-          transaction.transactionType === "ADD" ||
-          transaction.transactionType === "APPROVE" ||
-          transaction.transactionType === "RELEASE"
-      );
-
-    const totalRewardsLast30Days =
-      last30DaysRewards.reduce(
-        (total, transaction) =>
-          total + Number(transaction.points || 0),
-        0
-      );
-
-    const totalScansLast30Days =
-      last30DaysRewards.length;
-
-    const averageRewardPerScan =
-      totalScansLast30Days > 0
-        ? Number(
-            (
-              totalRewardsLast30Days /
-              totalScansLast30Days
-            ).toFixed(2)
-          )
-        : 0;
-
-    // Redemption calculation
-    const totalEarned = transactions
+    const recentScanCodes = new Set(
+      recentScans.map((scan) => scan.scanCode)
+    );
+    const recentScanPoints = transactions
       .filter(
         (transaction) =>
-          transaction.transactionType === "ADD" ||
-          transaction.transactionType === "APPROVE" ||
-          transaction.transactionType === "RELEASE"
+          isPostedCredit(transaction) &&
+          transaction.createdAt &&
+          new Date(transaction.createdAt) >= last30DaysStart &&
+          recentScanCodes.has(transaction.reference)
       )
       .reduce(
         (total, transaction) =>
-          total + Number(transaction.points || 0),
+          total + (Number(transaction.points) || 0),
         0
       );
+    const averageRewardPerScan =
+      recentScans.length > 0
+        ? Number((recentScanPoints / recentScans.length).toFixed(2))
+        : 0;
 
+    const totalEarned = transactions
+      .filter(isPostedCredit)
+      .reduce(
+        (total, transaction) =>
+          total + (Number(transaction.points) || 0),
+        0
+      );
+    const reversedTransactions = new Set(
+      transactions
+        .filter(
+          (transaction) =>
+            transaction.transactionType === "REVERSE" &&
+            transaction.status === "REVERSED"
+        )
+        .map((transaction) => String(transaction.reference))
+    );
     const totalRedeemed = transactions
       .filter(
         (transaction) =>
-          transaction.transactionType === "DEDUCT"
+          transaction.transactionType === "DEDUCT" &&
+          transaction.status === "COMPLETED" &&
+          String(transaction.description || "").startsWith(
+            "Redemption processed:"
+          ) &&
+          !reversedTransactions.has(String(transaction._id))
       )
       .reduce(
         (total, transaction) =>
-          total + Number(transaction.points || 0),
+          total + (Number(transaction.points) || 0),
         0
       );
-
     const redemptionRate =
       totalEarned > 0
-        ? Number(
-            ((totalRedeemed / totalEarned) * 100).toFixed(
-              2
-            )
-          )
+        ? Number(((totalRedeemed / totalEarned) * 100).toFixed(2))
         : 0;
 
-    // Best month
-    const bestMonthData = monthlyData.reduce(
+    const bestMonthData = monthlyRewards.reduce(
       (best, current) =>
         current.rewardsEarned > best.rewardsEarned
           ? current
@@ -169,22 +187,20 @@ const getPainterRewardAnalytics = async (req, res) => {
         month: "-",
         year: null,
         rewardsEarned: 0,
-        scans: 0,
       }
     );
 
     return res.status(200).json({
       success: true,
       analytics: {
-        monthlyRewards: monthlyData,
-        monthlyScans: monthlyData,
+        monthlyRewards,
+        monthlyScans,
         averageRewardPerScan,
         redemptionRate,
         bestMonth: {
           month: bestMonthData.month,
           year: bestMonthData.year,
-          rewardsEarned:
-            bestMonthData.rewardsEarned,
+          rewardsEarned: bestMonthData.rewardsEarned,
         },
       },
     });

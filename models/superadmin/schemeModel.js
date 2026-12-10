@@ -61,6 +61,55 @@ const schemeSchema = new mongoose.Schema(
             default: "",
         },
 
+        scanTarget: {
+            type: Number,
+            min: 1,
+            validate: {
+                validator: Number.isInteger,
+                message: "Painter scan target must be a whole number",
+            },
+            required() {
+                return ["PAINTERS", "BOTH"].includes(this.applicableTo);
+            },
+        },
+
+        eligibilityRequirement: {
+            type: String,
+            enum: ["ACTIVE_PAINTER", "KYC_APPROVED"],
+            required() {
+                return ["PAINTERS", "BOTH"].includes(this.applicableTo);
+            },
+        },
+
+        allowRepeatClaims: {
+            type: Boolean,
+            default: false,
+        },
+
+        rewardAmount: {
+            type: Number,
+            min: 0,
+            required() {
+                return (
+                    ["PAINTERS", "BOTH"].includes(this.applicableTo) &&
+                    ["REWARD", "CASHBACK"].includes(this.schemeType)
+                );
+            },
+            validate: {
+                validator(value) {
+                    if (
+                        ["PAINTERS", "BOTH"].includes(this.applicableTo) &&
+                        ["REWARD", "CASHBACK"].includes(this.schemeType)
+                    ) {
+                        return Number.isFinite(value) && value > 0;
+                    }
+
+                    return true;
+                },
+                message: "Painter scheme reward amount must be greater than zero",
+            },
+        },
+
         status: {
             type: String,
             enum: [

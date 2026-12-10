@@ -40,7 +40,9 @@ const verifyBarcodeScan = async (req, res) => {
 
     // Check whether this code was already scanned
     const existingScan = await PainterBarcodeScan.findOne({
+      painter: painterId,
       scanCode: code,
+      scanStatus: "VALID",
     });
 
     // Find product using barcode

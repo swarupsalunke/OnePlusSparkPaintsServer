@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const RewardWallet = require("../../models/superadmin/RewardWallet");
 const RedemptionRequest = require("../../models/painter/RedemptionRequest");
 const User = require("../../models/superadmin/User");
@@ -105,10 +106,17 @@ const createPainterRedemptionRequest = async (req, res) => {
       });
     }
 
+    const hasValidAmountType =
+      typeof requestedAmount === "number" ||
+      (typeof requestedAmount === "string" &&
+        requestedAmount.trim() !== "");
+    const amount = hasValidAmountType
+      ? Number(requestedAmount)
+      : Number.NaN;
     if (
-      requestedAmount === undefined ||
-      requestedAmount === null ||
-      Number(requestedAmount) <= 0
+      !Number.isFinite(amount) ||
+      amount <= 0 ||
+      (rewardType === "POINTS" && !Number.isInteger(amount))
     ) {
       return res.status(400).json({
         success: false,
@@ -116,14 +124,22 @@ const createPainterRedemptionRequest = async (req, res) => {
       });
     }
 
-    if (!payoutAccount || !payoutAccount.trim()) {
+    if (
+      typeof payoutAccount !== "string" ||
+      !payoutAccount.trim()
+    ) {
       return res.status(400).json({
         success: false,
         message: "Bank / Reward Account is required",
       });
     }
 
-    const amount = Number(requestedAmount);
+    if (remarks !== undefined && typeof remarks !== "string") {
+      return res.status(400).json({
+        success: false,
+        message: "Remarks must be text",
+      });
+    }
 
     const wallet = await RewardWallet.findOne({
       user: painterId,
@@ -152,7 +168,9 @@ const createPainterRedemptionRequest = async (req, res) => {
       });
     }
 
-    const requestId = `RED-${Date.now()}`;
+    const requestId = `RED-${Date.now()}-${crypto
+      .randomBytes(12)
+      .toString("hex")}`;
 
     const redemptionRequest =
       await RedemptionRequest.create({

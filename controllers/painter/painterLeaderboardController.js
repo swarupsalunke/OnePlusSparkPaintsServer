@@ -1,5 +1,8 @@
 const RewardWallet = require("../../models/superadmin/RewardWallet");
-const LoyaltyTier = require("../../models/painter/LoyaltyTier");
+const {
+  getActivePainterTiers,
+  getPainterTierState,
+} = require("../../utils/painterLoyaltyTiers");
 
 const getPainterLeaderboard = async (req, res) => {
   try {
@@ -10,31 +13,18 @@ const getPainterLeaderboard = async (req, res) => {
       .sort({ currentPoints: -1 })
       .lean();
 
-    const tiers = await LoyaltyTier.find({})
-      .sort({ minPoints: 1 })
-      .lean();
+    const tiers = await getActivePainterTiers();
 
     const leaderboard = wallets.map((wallet, index) => {
       const points = Number(wallet.currentPoints || 0);
 
-      const currentTier =
-        tiers
-          .filter(
-            (tier) =>
-              points >= tier.minPoints &&
-              (
-                tier.maxPoints === null ||
-                tier.maxPoints === undefined ||
-                points <= tier.maxPoints
-              )
-          )
-          .sort((a, b) => b.minPoints - a.minPoints)[0] || null;
+      const { currentTier } = getPainterTierState(tiers, points);
 
       return {
         rank: index + 1,
         painterId: wallet.user?._id || wallet.user,
         painterName: wallet.user?.name || "Painter",
-        tier: currentTier?.name || "SILVER",
+        tier: currentTier?.tierName || "-",
         points,
       };
     });

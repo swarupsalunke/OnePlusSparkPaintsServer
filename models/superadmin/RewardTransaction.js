@@ -66,6 +66,13 @@ const rewardTransactionSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+
+    schemeClaim: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "PainterSchemeClaim",
+      unique: true,
+      sparse: true,
+    },
   },
   {
     timestamps: true,

@@ -1,19 +1,23 @@
 const Scheme = require("../../models/superadmin/schemeModel");
+const { getPainterSchemeAvailabilityFilter } = require("../../utils/painterSchemeAvailability");
 
 // Get All Painter Offers
 exports.getPainterOffers = async (req, res) => {
   try {
-    const offers = await Scheme.find({
-      applicableTo: { $in: ["PAINTERS", "BOTH"] },
-      status: "ACTIVE",
-    })
+    const offers = await Scheme.find(
+      getPainterSchemeAvailabilityFilter()
+    )
       .sort({ createdAt: -1 })
       .lean();
+    const availableOffers = offers.map((offer) => ({
+      ...offer,
+      status: "ACTIVE",
+    }));
 
     // Get offer types dynamically from database
     const offerTypes = [
       ...new Set(
-        offers
+        availableOffers
           .map((offer) => offer.schemeType)
           .filter(Boolean)
       ),
@@ -21,9 +25,9 @@ exports.getPainterOffers = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      count: offers.length,
+      count: availableOffers.length,
       offerTypes,
-      offers,
+      offers: availableOffers,
     });
   } catch (error) {
     console.error("Get painter offers error:", error);
@@ -41,8 +45,8 @@ exports.getPainterOffers = async (req, res) => {
 exports.getPainterOfferById = async (req, res) => {
   try {
     const offer = await Scheme.findOne({
+      ...getPainterSchemeAvailabilityFilter(),
       _id: req.params.id,
-      applicableTo: { $in: ["PAINTERS", "BOTH"] },
     }).lean();
 
     if (!offer) {
@@ -54,7 +58,10 @@ exports.getPainterOfferById = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      offer,
+      offer: {
+        ...offer,
+        status: "ACTIVE",
+      },
     });
   } catch (error) {
     console.error("Get painter offer by ID error:", error);
