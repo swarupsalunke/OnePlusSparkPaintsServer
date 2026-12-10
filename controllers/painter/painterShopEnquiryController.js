@@ -1,4 +1,7 @@
 const PainterShopEnquiry = require("../../models/painter/PainterShopEnquiry");
+const Product = require("../../models/superadmin/Product");
+const User = require("../../models/superadmin/User");
+const mongoose = require("mongoose");
 
 // POST /api/painter/shop-enquiries
 const createShopEnquiry = async (req, res) => {
@@ -23,14 +26,14 @@ const createShopEnquiry = async (req, res) => {
     }
 
     for (const item of products) {
-      if (!item.product) {
+      if (!item || !mongoose.isValidObjectId(item.product)) {
         return res.status(400).json({
           success: false,
           message: "Product is required",
         });
       }
 
-      if (!item.quantity || item.quantity < 1) {
+      if (!Number.isSafeInteger(item.quantity) || item.quantity < 1) {
         return res.status(400).json({
           success: false,
           message: "Valid quantity is required",
@@ -38,11 +41,27 @@ const createShopEnquiry = async (req, res) => {
       }
     }
 
-    if (!preferredDealer) {
+    if (!mongoose.isValidObjectId(preferredDealer)) {
       return res.status(400).json({
         success: false,
         message: "Preferred dealer is required",
       });
+    }
+
+    const productIds = products.map((item) => String(item.product));
+    if (new Set(productIds).size !== productIds.length) {
+      return res.status(400).json({ success: false, message: "Duplicate products are not allowed" });
+    }
+
+    const [activeProducts, dealer] = await Promise.all([
+      Product.countDocuments({ _id: { $in: productIds }, status: "ACTIVE" }),
+      User.exists({ _id: preferredDealer, role: "DEALER", status: "ACTIVE" }),
+    ]);
+    if (activeProducts !== productIds.length) {
+      return res.status(400).json({ success: false, message: "One or more products are unavailable" });
+    }
+    if (!dealer) {
+      return res.status(400).json({ success: false, message: "Selected dealer is unavailable" });
     }
 
     const enquiry = await PainterShopEnquiry.create({
@@ -148,6 +167,9 @@ const getShopEnquiryById = async (req, res) => {
     }
 
     const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ success: false, message: "Invalid enquiry ID" });
+    }
 
     const enquiry = await PainterShopEnquiry.findOne({
       _id: id,

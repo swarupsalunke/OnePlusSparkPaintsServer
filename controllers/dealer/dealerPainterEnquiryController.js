@@ -30,7 +30,9 @@ const getDealerPainterEnquiries = async (req, res) => {
           "name mobile email profileImage city serviceableArea tier"
         );
 const imageUrl = painterProfile?.profileImage
-  ? `${req.protocol}://${req.get("host")}${painterProfile.profileImage}`
+  ? (/^https?:\/\//i.test(painterProfile.profileImage)
+      ? painterProfile.profileImage
+      : `${req.protocol}://${req.get("host")}${painterProfile.profileImage}`)
   : "";
         
 

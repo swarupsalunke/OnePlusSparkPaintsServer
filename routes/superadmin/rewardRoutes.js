@@ -26,12 +26,13 @@ const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
 
 const router = express.Router();
+const rewardAdmin = [authMiddleware, roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "ACCOUNTANT")];
 
 // Reward Dashboard
-router.get("/dashboard", getRewardDashboard);
+router.get("/dashboard", ...rewardAdmin, getRewardDashboard);
 
 // Reward Wallet
-router.get("/wallet/:userId", getRewardWallet);
+router.get("/wallet/:userId", ...rewardAdmin, getRewardWallet);
 router.get(
   "/redemptions",
   authMiddleware,
@@ -46,12 +47,12 @@ router.patch(
 );
 
 // Reward Points
-router.post("/points/add", addPoints);
-router.post("/points/deduct", deductPoints);
+router.post("/points/add", ...rewardAdmin, addPoints);
+router.post("/points/deduct", ...rewardAdmin, deductPoints);
 
 // Cash Rewards
-router.post("/cash/add", addCash);
-router.post("/cash/deduct", deductCash);
+router.post("/cash/add", ...rewardAdmin, addCash);
+router.post("/cash/deduct", ...rewardAdmin, deductCash);
 
 // Product Scan Rewards
 router.get(
@@ -80,7 +81,7 @@ router.delete(
 );
 
 // Reward Transactions / Ledger
-router.get("/transactions", getRewardTransactions);
+router.get("/transactions", ...rewardAdmin, getRewardTransactions);
 router.post(
   "/transactions/:id/approve",
   authMiddleware,

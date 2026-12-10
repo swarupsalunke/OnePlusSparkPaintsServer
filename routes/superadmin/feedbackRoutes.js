@@ -10,9 +10,17 @@ const {
   updateFeedbackStatus,
   deleteFeedback,
   getFeedbackStats,
+  getPainterSubmissions,
+  updatePainterSubmissionStatus,
 } = require("../../controllers/superadmin/feedbackController");
 
 const router = express.Router();
+const authMiddleware = require("../../middleware/authMiddleware");
+const roleMiddleware = require("../../middleware/roleMiddleware");
+
+router.use(authMiddleware, roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"));
+router.get("/painter-submissions", getPainterSubmissions);
+router.patch("/painter-submissions/:source/:id/status", updatePainterSubmissionStatus);
 
 // =====================================================
 // DASHBOARD STATISTICS

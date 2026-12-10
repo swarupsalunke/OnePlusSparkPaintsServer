@@ -31,7 +31,7 @@ const createRedemptionRequest = async (req, res) => {
     }
 
     if (rewardType === "POINTS") {
-      if (!points || Number(points) <= 0) {
+      if (!Number.isFinite(Number(points)) || Number(points) <= 0) {
         return res.status(400).json({
           success: false,
           message: "Valid points are required",
@@ -47,7 +47,7 @@ const createRedemptionRequest = async (req, res) => {
     }
 
     if (rewardType === "CASH") {
-      if (!cashAmount || Number(cashAmount) <= 0) {
+      if (!Number.isFinite(Number(cashAmount)) || Number(cashAmount) <= 0) {
         return res.status(400).json({
           success: false,
           message: "Valid cash amount is required",

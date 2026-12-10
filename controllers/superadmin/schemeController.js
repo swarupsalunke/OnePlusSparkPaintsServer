@@ -1,5 +1,6 @@
 const Scheme = require("../../models/superadmin/schemeModel");
 const PainterSchemeClaim = require("../../models/painter/PainterSchemeClaim");
+const { getSchemeAvailabilityFilter } = require("../../utils/painterSchemeAvailability");
 
 const validatePainterSchemeSettings = ({
   applicableTo,
@@ -213,6 +214,22 @@ exports.createScheme = async (req, res) => {
 
 
 // Get All Schemes
+exports.getDealerSchemes = async (req, res) => {
+  try {
+    const filter = getSchemeAvailabilityFilter("DEALERS");
+    const schemes = await Scheme.find(filter).sort({ createdAt: -1 }).lean();
+
+    res.status(200).json({
+      success: true,
+      count: schemes.length,
+      schemes: schemes.map((scheme) => ({ ...scheme, status: "ACTIVE" })),
+    });
+  } catch (error) {
+    console.error("Get dealer schemes error:", error);
+    res.status(500).json({ success: false, message: "Failed to fetch dealer schemes" });
+  }
+};
+
 exports.getAllSchemes = async (req, res) => {
   try {
     const {

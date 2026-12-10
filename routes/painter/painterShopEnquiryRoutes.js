@@ -8,11 +8,12 @@ const {
 } = require("../../controllers/painter/painterShopEnquiryController");
 
 const authMiddleware = require("../../middleware/authMiddleware");
+const roleMiddleware = require("../../middleware/roleMiddleware");
 
-router.post("/shop-enquiries", authMiddleware, createShopEnquiry);
+router.post("/shop-enquiries", authMiddleware, roleMiddleware("PAINTER"), createShopEnquiry);
 
-router.get("/shop-enquiries", authMiddleware, getShopEnquiries);
+router.get("/shop-enquiries", authMiddleware, roleMiddleware("PAINTER"), getShopEnquiries);
 
-router.get("/shop-enquiries/:id", authMiddleware, getShopEnquiryById);
+router.get("/shop-enquiries/:id", authMiddleware, roleMiddleware("PAINTER"), getShopEnquiryById);
 
 module.exports = router;

@@ -4,6 +4,7 @@ const createCloudinaryStorage = require("../../middleware/createCloudinaryStorag
 
 const {
   createScheme,
+  getDealerSchemes,
   getAllSchemes,
   getSchemeById,
   updateScheme,
@@ -18,6 +19,7 @@ const roleMiddleware = require("../../middleware/roleMiddleware");
 
 const router = express.Router();
 
+router.get("/dealer/active", authMiddleware, roleMiddleware("DEALER"), getDealerSchemes);
 router.use(authMiddleware, roleMiddleware("SUPER_ADMIN"));
 
 const upload = multer({

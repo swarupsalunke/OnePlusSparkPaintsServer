@@ -34,9 +34,16 @@ const createDealerOrder = async (req, res) => {
       });
     }
 
+    if (cart.items.some((item) => item.quantity > item.product.stockQuantity)) {
+      return res.status(409).json({
+        success: false,
+        message: "One or more cart quantities exceed available stock. Update your cart and try again.",
+      });
+    }
+
     const items = cart.items.map((item) => {
       const product = item.product;
-      const price = product.discountPrice ?? product.mrp ?? 0;
+      const price = product.discountPrice > 0 ? product.discountPrice : product.mrp;
 
       return {
         product: product._id,
@@ -183,25 +190,28 @@ const cancelDealerOrder = async (req, res) => {
       });
     }
 
-    if (order.status === "Delivered") {
+    if (["Dispatched", "Delivered"].includes(order.status)) {
       return res.status(400).json({
         success: false,
-        message: "Delivered order cannot be cancelled",
+        message: "Dispatched or delivered order cannot be cancelled",
       });
     }
 
-    order.status = "Cancelled";
+    const populatedOrder = await DealerOrder.findOneAndUpdate(
+      { _id: order._id, dealer: dealerId, status: order.status },
+      {
+        $set: { status: "Cancelled" },
+        $push: { trackingHistory: { status: "Cancelled", date: new Date() } },
+      },
+      { returnDocument: "after", runValidators: true }
+    ).populate("items.product");
 
-    order.trackingHistory.push({
-      status: "Cancelled",
-      date: new Date(),
-    });
-
-    await order.save();
-
-    const populatedOrder = await DealerOrder.findById(order._id).populate(
-      "items.product"
-    );
+    if (!populatedOrder) {
+      return res.status(409).json({
+        success: false,
+        message: "Order status changed; refresh and try again",
+      });
+    }
 
     res.status(200).json({
       success: true,

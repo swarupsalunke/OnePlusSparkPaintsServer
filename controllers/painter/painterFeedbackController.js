@@ -34,10 +34,10 @@ const createPainterFeedback = async (req, res) => {
             description,
         } = req.body;
 
-        if (!feedbackType) {
+        if (!["COMPLAINT", "SUGGESTION", "PRODUCT_FEEDBACK", "SERVICE_FEEDBACK"].includes(feedbackType)) {
             return res.status(400).json({
                 success: false,
-                message: "Feedback type is required",
+                message: "Valid feedback type is required",
             });
         }
 

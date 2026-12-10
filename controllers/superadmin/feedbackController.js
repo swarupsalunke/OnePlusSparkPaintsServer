@@ -1,4 +1,63 @@
 const Feedback = require("../../models/superadmin/feedbackModel");
+const PainterFeedback = require("../../models/painter/PainterFeedback");
+const PainterVoiceImage = require("../../models/painter/PainterVoiceImage");
+const PainterVoiceVideo = require("../../models/painter/PainterVoiceVideo");
+require("../../models/superadmin/User");
+
+const painterSubmissionModels = {
+  feedback: PainterFeedback,
+  images: PainterVoiceImage,
+  video: PainterVoiceVideo,
+};
+
+exports.getPainterSubmissions = async (req, res) => {
+  try {
+    const groups = await Promise.all(
+      Object.entries(painterSubmissionModels).map(async ([source, model]) => {
+        const records = await model.find()
+          .populate("painter", "name city branch")
+          .lean();
+        return records.map((record) => ({
+          _id: record._id,
+          source,
+          title: record.title,
+          feedbackType: source === "feedback" ? record.feedbackType : source.toUpperCase(),
+          description: record.description || "",
+          painter: record.painter?.name || "Unknown painter",
+          location: record.painter?.branch || record.painter?.city || "",
+          status: record.status,
+          createdAt: record.createdAt,
+          attachments: source === "feedback" ? record.attachments : source === "images" ? record.images : [record.video],
+        }));
+      })
+    );
+    res.json({ success: true, submissions: groups.flat().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)) });
+  } catch (error) {
+    console.error("Get painter submissions error:", error);
+    res.status(500).json({ success: false, message: "Failed to load painter submissions" });
+  }
+};
+
+exports.updatePainterSubmissionStatus = async (req, res) => {
+  try {
+    const model = Object.hasOwn(painterSubmissionModels, req.params.source)
+      ? painterSubmissionModels[req.params.source] : null;
+    if (!model || !require("mongoose").isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid submission" });
+    }
+    if (!["OPEN", "ASSIGNED", "UNDER_REVIEW", "RESOLVED", "CLOSED"].includes(req.body.status)) {
+      return res.status(400).json({ success: false, message: "Invalid status" });
+    }
+    const submission = await model.findByIdAndUpdate(
+      req.params.id, { status: req.body.status }, { returnDocument: "after", runValidators: true }
+    );
+    if (!submission) return res.status(404).json({ success: false, message: "Submission not found" });
+    res.json({ success: true, submission });
+  } catch (error) {
+    console.error("Update painter submission status error:", error);
+    res.status(500).json({ success: false, message: "Failed to update submission status" });
+  }
+};
 
 // Create Feedback
 exports.createFeedback = async (req, res) => {
@@ -126,9 +185,13 @@ exports.getFeedbackById = async (req, res) => {
 // Update Feedback
 exports.updateFeedback = async (req, res) => {
   try {
+    const updates = { ...req.body };
+    for (const field of ["image", "audio", "video"]) {
+      if (req.files?.[field]?.[0]) updates[field] = req.files[field][0].path;
+    }
     const feedback = await Feedback.findByIdAndUpdate(
       req.params.id,
-      req.body,
+      updates,
       {
         returnDocument: "after",
         runValidators: true,

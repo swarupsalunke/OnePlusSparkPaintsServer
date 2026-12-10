@@ -112,6 +112,7 @@ const painterAnalyticsRoutes = require("./routes/painter/painterAnalyticsRoutes"
 // Dealer
 const dealerCartRoutes = require("./routes/dealer/dealerCartRoutes");
 const dealerOrderRoutes = require("./routes/dealer/dealerOrderRoutes");
+const dealerRewardWalletRoutes = require("./routes/dealer/dealerRewardWalletRoutes");
 const dealerRewardRedemptionRoutes = require("./routes/dealer/dealerRewardRedemptionRoutes");
 const dealerLoyaltyTierRoutes = require("./routes/dealer/dealerLoyaltyTierRoutes");
 const dealerPainterEnquiryRoutes = require("./routes/dealer/dealerPainterEnquiryRoutes");
@@ -403,6 +404,7 @@ app.use("/api/painter/analytics", painterAnalyticsRoutes);
 // Dealer
 app.use("/api/dealer/cart", dealerCartRoutes);
 app.use("/api/dealer/orders", dealerOrderRoutes);
+app.use("/api/dealer/reward-wallet", dealerRewardWalletRoutes);
 app.use("/api/dealer/reward-redemptions", dealerRewardRedemptionRoutes);
 app.use("/api/dealer/loyalty-tier", dealerLoyaltyTierRoutes);
 app.use("/api/dealer/painter-enquiries", dealerPainterEnquiryRoutes);
