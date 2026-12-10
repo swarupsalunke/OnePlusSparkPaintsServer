@@ -324,8 +324,8 @@ const updateFinanceTransaction = async (req, res) => {
     const { id } = req.params;
 
     const updatedTransaction =
-      await FinanceTransaction.findByIdAndUpdate(
-        id,
+      await FinanceTransaction.findOneAndUpdate(
+        { _id: id, purchaseBill: null },
         {
           transactionId: req.body.transactionId,
           type: req.body.type,
@@ -347,6 +347,9 @@ const updateFinanceTransaction = async (req, res) => {
       );
 
     if (!updatedTransaction) {
+      if (await FinanceTransaction.exists({ _id: id, purchaseBill: { $ne: null } })) {
+        return res.status(409).json({ success: false, message: "Manage purchase bill payments from Order Management" });
+      }
       return res.status(404).json({
         success: false,
         message: "Finance transaction not found",
@@ -375,9 +378,12 @@ const deleteFinanceTransaction = async (req, res) => {
     const { id } = req.params;
 
     const deletedTransaction =
-      await FinanceTransaction.findByIdAndDelete(id);
+      await FinanceTransaction.findOneAndDelete({ _id: id, purchaseBill: null });
 
     if (!deletedTransaction) {
+      if (await FinanceTransaction.exists({ _id: id, purchaseBill: { $ne: null } })) {
+        return res.status(409).json({ success: false, message: "Purchase bill transactions cannot be deleted here" });
+      }
       return res.status(404).json({
         success: false,
         message: "Finance transaction not found",

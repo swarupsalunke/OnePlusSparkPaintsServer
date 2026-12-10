@@ -108,7 +108,7 @@ const createInward = async (req, res) => {
 
         const numericQuantity = Number(quantity);
 
-        if (numericQuantity <= 0) {
+        if (!Number.isFinite(numericQuantity) || numericQuantity <= 0) {
             return res.status(400).json({
                 success: false,
                 message: "Quantity must be greater than 0",
@@ -153,14 +153,14 @@ const createInward = async (req, res) => {
                 productData.group || stock.group || "";
         }
 
-        stock.quantity += numericQuantity;
-        stock.unit = unit;
-        stock.lastMovementDate =
-            movementDate || new Date();
-        stock.lastReceivedDate =
-            movementDate || new Date();
-
-        await stock.save();
+        stock = await InventoryStock.findByIdAndUpdate(stock._id, {
+            $inc: { quantity: numericQuantity },
+            $set: {
+                category: stock.category, group: stock.group, unit,
+                lastMovementDate: movementDate || new Date(),
+                lastReceivedDate: movementDate || new Date(),
+            },
+        }, { returnDocument: "after", runValidators: true });
 
         const movement =
             await StockMovement.create({
@@ -262,7 +262,7 @@ const createOutward = async (req, res) => {
             });
         }
 
-        const stock =
+        let stock =
             await InventoryStock.findOne({
                 product,
                 warehouse,
@@ -298,13 +298,15 @@ const createOutward = async (req, res) => {
             stock.group ||
             "Others";
 
-        stock.quantity -= numericQuantity;
-        stock.unit = unit;
-
-        stock.lastMovementDate =
-            movementDate || new Date();
-
-        await stock.save();
+        stock = await InventoryStock.findOneAndUpdate(
+            { _id: stock._id, quantity: { $gte: numericQuantity } },
+            {
+                $inc: { quantity: -numericQuantity },
+                $set: { category: stock.category, group: stock.group, unit, lastMovementDate: movementDate || new Date() },
+            },
+            { returnDocument: "after", runValidators: true }
+        );
+        if (!stock) return res.status(400).json({ success: false, message: "Insufficient stock available" });
 
         const movement =
             await StockMovement.create({
@@ -396,14 +398,14 @@ const createTransfer = async (req, res) => {
 
         const numericQuantity = Number(quantity);
 
-        if (numericQuantity <= 0) {
+        if (!Number.isFinite(numericQuantity) || numericQuantity <= 0) {
             return res.status(400).json({
                 success: false,
                 message: "Quantity must be greater than 0",
             });
         }
 
-        const sourceStock =
+        let sourceStock =
             await InventoryStock.findOne({
                 product,
                 warehouse: fromWarehouse,
@@ -454,20 +456,17 @@ const createTransfer = async (req, res) => {
         const movementDateValue =
             movementDate || new Date();
 
-        sourceStock.quantity -=
-            numericQuantity;
-        sourceStock.unit = unit;
-        sourceStock.lastMovementDate =
-            movementDateValue;
-
-        destinationStock.quantity +=
-            numericQuantity;
-        destinationStock.unit = unit;
-        destinationStock.lastMovementDate =
-            movementDateValue;
-
-        await sourceStock.save();
-        await destinationStock.save();
+        sourceStock = await InventoryStock.findOneAndUpdate(
+            { _id: sourceStock._id, quantity: { $gte: numericQuantity } },
+            { $inc: { quantity: -numericQuantity }, $set: { unit, lastMovementDate: movementDateValue } },
+            { returnDocument: "after", runValidators: true }
+        );
+        if (!sourceStock) return res.status(400).json({ success: false, message: "Insufficient stock in source warehouse" });
+        destinationStock = await InventoryStock.findByIdAndUpdate(
+            destinationStock._id,
+            { $inc: { quantity: numericQuantity }, $set: { unit, lastMovementDate: movementDateValue } },
+            { returnDocument: "after", runValidators: true }
+        );
 
         const movement =
             await StockMovement.create({
@@ -554,7 +553,7 @@ const createAdjustment = async (
 
         const numericQuantity = Number(quantity);
 
-        if (numericQuantity === 0) {
+        if (!Number.isFinite(numericQuantity) || numericQuantity === 0) {
             return res.status(400).json({
                 success: false,
                 message:
@@ -562,7 +561,7 @@ const createAdjustment = async (
             });
         }
 
-        const stock =
+        let stock =
             await InventoryStock.findOne({
                 product,
                 warehouse,
@@ -574,14 +573,6 @@ const createAdjustment = async (
                 message: "Product not found",
             });
         }
-
-        stock.category =
-            productData.category || stock.category || "";
-
-        stock.group =
-            productData.group || stock.group || "";
-
-
 
         if (!stock) {
             return res.status(404).json({
@@ -602,12 +593,19 @@ const createAdjustment = async (
             });
         }
 
-        stock.quantity = newQuantity;
-        stock.unit = unit;
-        stock.lastMovementDate =
-            movementDate || new Date();
-
-        await stock.save();
+        stock = await InventoryStock.findOneAndUpdate(
+            { _id: stock._id, quantity: { $gte: Math.max(0, -numericQuantity) } },
+            {
+                $inc: { quantity: numericQuantity },
+                $set: {
+                    category: productData.category || stock.category || "",
+                    group: productData.group || stock.group || "",
+                    unit, lastMovementDate: movementDate || new Date(),
+                },
+            },
+            { returnDocument: "after", runValidators: true }
+        );
+        if (!stock) return res.status(400).json({ success: false, message: "Adjustment cannot make stock negative" });
 
         const movement =
             await StockMovement.create({

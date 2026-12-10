@@ -1335,6 +1335,10 @@ const updateStockMovement = async (req, res) => {
             });
         }
 
+        if (movement.purchaseReceipt) {
+            return res.status(409).json({ success: false, message: "Purchase receipt stock movements cannot be edited" });
+        }
+
         const allowedFields = [
             "product",
             "warehouse",
@@ -1400,6 +1404,10 @@ const deleteStockMovement = async (req, res) => {
                 success: false,
                 message: "Stock movement not found",
             });
+        }
+
+        if (movement.purchaseReceipt) {
+            return res.status(409).json({ success: false, message: "Purchase receipt stock movements cannot be deleted" });
         }
 
         await StockMovement.findByIdAndDelete(id);

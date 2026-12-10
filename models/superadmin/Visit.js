@@ -79,6 +79,7 @@ const visitSchema = new mongoose.Schema(
         "PLANNED",
         "IN_PROGRESS",
         "COMPLETED",
+        "CANCELLED",
         "MISSED",
         "RESCHEDULED",
       ],

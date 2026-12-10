@@ -2,6 +2,15 @@ const mongoose = require("mongoose");
 
 const inboundMaterialSchema = new mongoose.Schema(
   {
+    purchaseOrder: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "PurchaseOrder",
+      default: null,
+    },
+    purchaseOrderItem: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null,
+    },
     grnNumber: {
       type: String,
       unique: true,

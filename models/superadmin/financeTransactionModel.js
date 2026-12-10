@@ -2,6 +2,11 @@ const mongoose = require("mongoose");
 
 const financeTransactionSchema = new mongoose.Schema(
   {
+    purchaseBill: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "PurchaseBill",
+      default: null,
+    },
     transactionId: {
       type: String,
       unique: true,

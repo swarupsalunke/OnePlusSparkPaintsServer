@@ -308,6 +308,7 @@ app.use("/api/products", productRoutes);
 app.use("/api/prices", priceRoutes);
 app.use("/api/daily-cash-reports", dailyCashReportRoutes);
 app.use("/api/orders", orderRoutes);
+app.use("/api/purchase-orders", require("./routes/superadmin/purchaseOrderRoutes"));
 app.use("/api/leads", leadRoutes);
 app.use("/api/qr", qrRoutes);
 app.use("/api/rewards", rewardRoutes);

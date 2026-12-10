@@ -59,6 +59,8 @@ const orderSchema = new mongoose.Schema(
       type: String,
       enum: [
         "Dealer Order",
+        "Project Order",
+        "Retail Order",
         "Shop Order",
       ],
       required: true,

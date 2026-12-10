@@ -15,7 +15,7 @@ const createOrder = async (req, res) => {
             quotationTerms,
         } = req.body;
 
-        const lastOrder = await Order.findOne()
+        const lastOrder = await Order.findOne({ orderNumber: { $regex: /^ORD-\d+$/ } })
             .sort({ createdAt: -1 });
 
         let nextNumber = 1;
@@ -124,7 +124,7 @@ const getOrders = async (req, res) => {
         let query = Order.find(filter)
             .populate("dealer", "name email phone")
             .populate("salesExecutive", "name email")
-            .populate("items.product", "name sku price")
+            .populate("items.product", "productName sku mrp discountPrice")
             .sort({
                 orderDate: -1,
                 createdAt: -1,
@@ -187,7 +187,7 @@ const getOrderById = async (req, res) => {
         const order = await Order.findById(req.params.id)
             .populate("dealer", "name email phone")
             .populate("salesExecutive", "name email")
-            .populate("items.product", "name sku price");
+            .populate("items.product", "productName sku mrp discountPrice");
 
         if (!order) {
             return res.status(404).json({

@@ -2,6 +2,11 @@ const mongoose = require("mongoose");
 
 const stockMovementSchema = new mongoose.Schema(
   {
+    purchaseReceipt: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "InboundMaterial",
+      default: null,
+    },
     // ======================================================
     // PRODUCT
     // ======================================================
