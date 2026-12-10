@@ -138,6 +138,34 @@ const createUserActivity = async (req, res) => {
 // POST /api/users
 // ==========================================
 
+const generateNextUserId = async () => {
+  const users = await User.find({ userId: /^USR\d+$/ })
+    .select("userId")
+    .lean();
+  const maxNumber = users.reduce((max, existing) => {
+    const number = Number(existing.userId.slice(3));
+    if (!Number.isSafeInteger(number) || number >= Number.MAX_SAFE_INTEGER) {
+      throw new Error("Cannot generate the next user ID");
+    }
+    return Math.max(max, number);
+  }, 0);
+  return `USR${String(maxNumber + 1).padStart(3, "0")}`;
+};
+
+const getNextUserId = async (req, res) => {
+  try {
+    const userId = await generateNextUserId();
+    res.set("Cache-Control", "no-store");
+    return res.status(200).json({ success: true, userId });
+  } catch (error) {
+    console.error("Generate user ID error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to generate user ID",
+    });
+  }
+};
+
 const createUser = async (req, res) => {
   try {
     const {
@@ -240,6 +268,7 @@ const createUser = async (req, res) => {
       if (existingUserId) {
         return res.status(409).json({
           success: false,
+          code: "USER_ID_EXISTS",
           message: "User ID already exists",
         });
       }
@@ -429,17 +458,7 @@ const createUser = async (req, res) => {
     for (let attempt = 0; attempt < 5; attempt++) {
       let generatedUserId = suppliedUserId;
       if (!generatedUserId) {
-        const users = await User.find({ userId: /^USR\d+$/ })
-          .select("userId")
-          .lean();
-        const maxNumber = users.reduce((max, existing) => {
-          const number = Number(existing.userId.slice(3));
-          if (!Number.isSafeInteger(number) || number >= Number.MAX_SAFE_INTEGER) {
-            throw new Error("Cannot generate the next user ID");
-          }
-          return Math.max(max, number);
-        }, 0);
-        generatedUserId = `USR${String(maxNumber + 1).padStart(3, "0")}`;
+        generatedUserId = await generateNextUserId();
       }
 
       try {
@@ -482,6 +501,13 @@ const createUser = async (req, res) => {
       user: userResponse,
     });
   } catch (error) {
+    if (error.code === 11000 && error.keyPattern?.userId) {
+      return res.status(409).json({
+        success: false,
+        code: "USER_ID_EXISTS",
+        message: "User ID already exists",
+      });
+    }
     console.error(
       "Create user error:",
       error
@@ -2566,6 +2592,7 @@ const exportUsers = async (req, res) => {
 
 module.exports = {
   createUser,
+  getNextUserId,
   getUsers,
   getUserById,
   updateUser,

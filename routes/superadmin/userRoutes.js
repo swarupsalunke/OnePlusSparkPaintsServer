@@ -12,6 +12,7 @@ const {
 
 const {
   createUser,
+  getNextUserId,
   getUsers,
   getUserById,
   getUserStats,
@@ -95,6 +96,13 @@ router.get(
 // IMPORTANT:
 // /stats MUST COME BEFORE /:id
 // ==========================================
+
+router.get(
+  "/next-user-id",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN"),
+  getNextUserId
+);
 
 router.get(
   "/branches",

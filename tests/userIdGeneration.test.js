@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const bcrypt = require("bcryptjs");
 const User = require("../models/superadmin/User");
-const { createUser } = require("../controllers/superadmin/userController");
+const { createUser, getNextUserId } = require("../controllers/superadmin/userController");
 
 const request = (userId) => ({
   body: {
@@ -16,6 +16,10 @@ const request = (userId) => ({
 });
 
 const response = () => ({
+  set(name, value) {
+    this.headers = { ...this.headers, [name]: value };
+    return this;
+  },
   status(code) {
     this.statusCode = code;
     return this;
@@ -24,6 +28,17 @@ const response = () => ({
     this.body = body;
     return this;
   },
+});
+
+test("returns the next user ID for display before saving", async (t) => {
+  mockUserQueries(t, [[{ userId: "USR009" }, { userId: "USR002" }]]);
+  const res = response();
+
+  await getNextUserId({}, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.userId, "USR010");
+  assert.equal(res.headers["Cache-Control"], "no-store");
 });
 
 const mockUserQueries = (t, lists) => {
@@ -89,5 +104,22 @@ test("still rejects an explicitly supplied duplicate user ID", async (t) => {
   await createUser(request("USR001"), res);
 
   assert.equal(res.statusCode, 409);
+  assert.equal(res.body.code, "USER_ID_EXISTS");
   assert.equal(res.body.message, "User ID already exists");
+});
+
+test("reports a conflict if a displayed ID is taken before insertion", async (t) => {
+  mockUserQueries(t, []);
+  t.mock.method(User, "create", async () => {
+    const error = new Error("duplicate");
+    error.code = 11000;
+    error.keyPattern = { userId: 1 };
+    throw error;
+  });
+  const res = response();
+
+  await createUser(request("USR001"), res);
+
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.code, "USER_ID_EXISTS");
 });
