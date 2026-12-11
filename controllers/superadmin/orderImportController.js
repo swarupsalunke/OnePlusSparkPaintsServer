@@ -4,6 +4,7 @@ const Order = require("../../models/superadmin/Order");
 const OrderImport = require("../../models/superadmin/OrderImport");
 const User = require("../../models/superadmin/User");
 const Product = require("../../models/superadmin/Product");
+const { calculateOrderItems } = require("../../utils/orderPricing");
 
 const groupRows = (rows) => {
   if (!Array.isArray(rows) || !rows.length || rows.length > 1000) throw new Error("Provide between 1 and 1000 rows");
@@ -15,28 +16,28 @@ const groupRows = (rows) => {
     const product = String(row.productId || "").trim();
     const orderType = String(row.orderType || "").trim();
     const quantity = Number(row.quantity);
-    const price = Number(row.unitPrice);
+    const rawPrice = row.unitPrice;
+    const priceMissing = rawPrice == null || (typeof rawPrice === "string" && rawPrice.trim() === "");
+    const price = priceMissing ? null : Number(rawPrice);
     if (!key || !mongoose.isValidObjectId(dealer) || !mongoose.isValidObjectId(salesExecutive) ||
       !mongoose.isValidObjectId(product) || !["Dealer Order", "Project Order", "Retail Order"].includes(orderType) ||
-      !Number.isInteger(quantity) || quantity < 1 || row.unitPrice === "" || row.unitPrice == null ||
-      !Number.isFinite(price) || price < 0 || !Number.isFinite(quantity * price)) {
+      !Number.isInteger(quantity) || quantity < 1 ||
+      (!priceMissing && ((typeof rawPrice !== "number" && typeof rawPrice !== "string") ||
+        !Number.isFinite(price) || price < 0 || !Number.isFinite(quantity * price)))) {
       throw new Error(`Invalid values in row ${index + 2}`);
     }
     let order = groups.get(key);
     if (!order) {
-      order = { importKey: key, dealer, salesExecutive, orderType, items: [], totalAmount: 0 };
+      order = { importKey: key, dealer, salesExecutive, orderType, items: [] };
       groups.set(key, order);
     }
     if (order.dealer !== dealer || order.salesExecutive !== salesExecutive || order.orderType !== orderType) {
       throw new Error(`Order ${key} has inconsistent dealer, executive or type`);
     }
     if (order.items.some((item) => item.product === product)) throw new Error(`Order ${key} has a duplicate product`);
-    const total = quantity * price;
-    order.items.push({ product, quantity, price, total });
-    order.totalAmount += total;
-    if (!Number.isFinite(order.totalAmount)) throw new Error(`Order ${key} total is invalid`);
+    order.items.push({ product, quantity, price });
   }
-  return [...groups.values()];
+  return [...groups.values()].map((order) => ({ ...order, ...calculateOrderItems(order.items) }));
 };
 
 const importOrders = async (req, res) => {
@@ -67,7 +68,7 @@ const importOrders = async (req, res) => {
         await Order.insertMany(orders.map((order) => {
           const id = new mongoose.Types.ObjectId();
           const { importKey, ...data } = order;
-          return { ...data, _id: id, orderNumber: `BULK-${id.toString().toUpperCase()}` };
+          return { ...data, approval: { state: "Not Requested" }, _id: id, orderNumber: `BULK-${id.toString().toUpperCase()}` };
         }), { session });
       });
     } finally {

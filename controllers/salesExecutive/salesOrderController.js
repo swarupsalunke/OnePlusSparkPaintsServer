@@ -226,6 +226,7 @@ const createSalesOrder = async (req, res) => {
       subtotal,
       totalDiscount,
       totalAmount: subtotal - totalDiscount,
+      approval: { state: "Not Requested" },
       remarks,
       status,
       trackingHistory: [{ status, date: new Date() }],
@@ -416,8 +417,8 @@ const updateSalesOrderStatus = async (req, res) => {
       }
     }
     const updatedOrder = await SalesOrder.findOneAndUpdate(
-      { _id: order._id, salesExecutive: req.user.userId, status: order.status },
-      { $set: { status }, $push: { trackingHistory: { status, date: new Date() } } },
+      { _id: order._id, salesExecutive: req.user.userId, status: order.status, __v: order.__v === undefined ? { $exists: false } : order.__v },
+      { $set: { status }, $push: { trackingHistory: { status, date: new Date() } }, $inc: { __v: 1 } },
       { new: true, runValidators: true }
     );
     if (!updatedOrder) {

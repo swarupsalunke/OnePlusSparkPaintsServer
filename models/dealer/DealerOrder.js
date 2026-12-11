@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const orderApprovalSchema = require("../superadmin/orderApproval");
 
 const dealerOrderItemSchema = new mongoose.Schema(
   {
@@ -87,6 +88,8 @@ const dealerOrderSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
+
+    approval: { type: orderApprovalSchema, default: undefined },
 
     status: {
       type: String,

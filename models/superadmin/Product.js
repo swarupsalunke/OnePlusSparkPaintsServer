@@ -59,6 +59,18 @@ const productSchema = new mongoose.Schema(
       trim: true,
     },
 
+    variantFamily: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
+    baseType: {
+      type: String,
+      enum: ["", "N/A", "White", "First", "Medium", "Yellow", "Dark"],
+      default: "",
+    },
+
     mrp: {
       type: Number,
       required: true,

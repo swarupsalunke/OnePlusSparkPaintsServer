@@ -7,11 +7,14 @@ const {
   updateOrder,
   updateOrderStatus,
   deleteOrder,
+  getOrderOptions,
 } = require("../../controllers/superadmin/orderController");
 
 const router = express.Router();
 const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
+const orderAccess = require("../../middleware/orderAccess");
+const { requestOrderApproval, approveOrder, confirmOrder } = require("../../controllers/superadmin/orderApprovalController");
 const {
   getExternalSalesOrders,
   updateExternalSalesOrderStatus,
@@ -24,11 +27,16 @@ const { importOrders } = require("../../controllers/superadmin/orderImportContro
 // ==========================================
 
 // Create Order
-router.post("/", createOrder);
+router.use(authMiddleware, orderAccess);
 
-router.get("/external", authMiddleware, roleMiddleware("SUPER_ADMIN"), getExternalSalesOrders);
-router.patch("/external/:source/:id/status", authMiddleware, roleMiddleware("SUPER_ADMIN"), updateExternalSalesOrderStatus);
-router.post("/import", authMiddleware, roleMiddleware("SUPER_ADMIN"), importOrders);
+router.post("/", createOrder);
+router.get("/options", getOrderOptions);
+router.get("/external", getExternalSalesOrders);
+router.patch("/external/:source/:id/status", updateExternalSalesOrderStatus);
+router.post("/import", roleMiddleware("SUPER_ADMIN"), importOrders);
+router.post("/:source/:id/request-approval", requestOrderApproval);
+router.post("/:source/:id/approve", approveOrder);
+router.post("/:source/:id/confirm", confirmOrder);
 
 // Get All Orders
 router.get("/", getOrders);

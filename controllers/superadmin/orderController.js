@@ -1,15 +1,48 @@
 const Order = require("../../models/superadmin/Order");
+const Product = require("../../models/superadmin/Product");
+const User = require("../../models/superadmin/User");
+const mongoose = require("mongoose");
+const { calculateOrderItems } = require("../../utils/orderPricing");
+
+const validOrderProducts = async (items) => {
+    const ids = [...new Set(items.map((item) => String(item.product)))];
+    if (ids.some((id) => !mongoose.isValidObjectId(id))) return false;
+    return await Product.countDocuments({ _id: { $in: ids } }) === ids.length;
+};
+
+const getOrderOptions = async (_req, res) => {
+    try {
+        const [users, products] = await Promise.all([
+            User.find({ role: { $in: ["DEALER", "SALES_EXECUTIVE"] } }).select("name role").lean(),
+            Product.find().select("productName sku packingSize baseType variantFamily stockQuantity").lean(),
+        ]);
+        return res.json({ success: true, users, products });
+    } catch (error) {
+        console.error("Fetch order options error:", error);
+        return res.status(500).json({ success: false, message: "Failed to fetch order options" });
+    }
+};
 
 const createOrder = async (req, res) => {
+    if (req.body.status && !["Draft", "New"].includes(req.body.status)) {
+        return res.status(400).json({ success: false, message: "New orders must start as Draft or New" });
+    }
+    let calculated;
     try {
+        calculated = calculateOrderItems(req.body.items);
+    } catch (error) {
+        return res.status(400).json({ success: false, message: error.message });
+    }
+    try {
+        if (!await validOrderProducts(calculated.items)) {
+            return res.status(400).json({ success: false, message: "One or more product SKUs are invalid or no longer available" });
+        }
         const {
 
             orderDate,
             dealer,
             salesExecutive,
             orderType,
-            items,
-            totalAmount,
             status,
             paymentStatus,
             quotationTerms,
@@ -36,8 +69,8 @@ const createOrder = async (req, res) => {
             dealer,
             salesExecutive,
             orderType,
-            items,
-            totalAmount,
+            ...calculated,
+            approval: { state: "Not Requested" },
             status,
             paymentStatus,
             quotationTerms,
@@ -124,7 +157,8 @@ const getOrders = async (req, res) => {
         let query = Order.find(filter)
             .populate("dealer", "name email phone")
             .populate("salesExecutive", "name email")
-            .populate("items.product", "productName sku mrp discountPrice")
+            .populate("items.product", "productName sku packingSize baseType mrp discountPrice")
+            .populate("approval.approvedBy", "name role")
             .sort({
                 orderDate: -1,
                 createdAt: -1,
@@ -164,6 +198,7 @@ const getOrders = async (req, res) => {
             success: true,
             count: filteredOrders.length,
             orders: filteredOrders,
+            canApprove: req.orderActor?.canApprove === true,
         });
 
     } catch (error) {
@@ -187,7 +222,8 @@ const getOrderById = async (req, res) => {
         const order = await Order.findById(req.params.id)
             .populate("dealer", "name email phone")
             .populate("salesExecutive", "name email")
-            .populate("items.product", "productName sku mrp discountPrice");
+            .populate("items.product", "productName sku packingSize baseType mrp discountPrice")
+            .populate("approval.approvedBy", "name role");
 
         if (!order) {
             return res.status(404).json({
@@ -218,10 +254,50 @@ const getOrderById = async (req, res) => {
 // ==========================================
 
 const updateOrder = async (req, res) => {
+    const allowedFields = ["dealer", "salesExecutive", "orderType", "items", "totalAmount", "status", "paymentStatus", "quotationTerms"];
+    if (Object.keys(req.body).some((key) => !allowedFields.includes(key))) {
+        return res.status(400).json({ success: false, message: "Unsupported order field" });
+    }
+    let update = Object.fromEntries(Object.entries(req.body).filter(([key]) => key !== "status"));
+    if (Object.prototype.hasOwnProperty.call(req.body, "items")) {
+        try {
+            update = { ...update, ...calculateOrderItems(req.body.items) };
+        } catch (error) {
+            return res.status(400).json({ success: false, message: error.message });
+        }
+    } else if (Object.prototype.hasOwnProperty.call(req.body, "totalAmount")) {
+        return res.status(400).json({ success: false, message: "Order items are required to update the amount" });
+    }
     try {
-        const order = await Order.findByIdAndUpdate(
-            req.params.id,
-            req.body,
+        const existing = await Order.findById(req.params.id).lean();
+        if (!existing) return res.status(404).json({ success: false, message: "Order not found" });
+        if (req.body.status && req.body.status !== existing.status) {
+            return res.status(400).json({ success: false, message: "Change status using the order status action" });
+        }
+        const normalizeItems = (items) => items.map((item) => ({
+            product: String(item.product), quantity: Number(item.quantity), price: item.price == null ? null : Number(item.price),
+        }));
+        const terms = (value) => ({
+            paymentTerms: value?.paymentTerms || "", deliveryTerms: value?.deliveryTerms || "",
+            validityDays: Number(value?.validityDays || 0), notes: value?.notes || "",
+        });
+        const changed = ["dealer", "salesExecutive", "orderType"].some((key) =>
+            Object.prototype.hasOwnProperty.call(update, key) && String(update[key] || "") !== String(existing[key] || "")
+        ) || (update.items && JSON.stringify(normalizeItems(update.items)) !== JSON.stringify(normalizeItems(existing.items))) ||
+            (update.quotationTerms && JSON.stringify(terms(update.quotationTerms)) !== JSON.stringify(terms(existing.quotationTerms)));
+        if (changed && ["Dispatched", "Delivered", "Cancelled"].includes(existing.status)) {
+            return res.status(409).json({ success: false, message: "Dispatched, delivered or cancelled orders cannot be edited" });
+        }
+        if (update.items && !await validOrderProducts(update.items)) {
+            return res.status(400).json({ success: false, message: "One or more product SKUs are invalid or no longer available" });
+        }
+        if (changed) {
+            update.approval = { state: "Not Requested" };
+            if (["Approved", "Processing"].includes(existing.status)) update.status = "New";
+        }
+        const order = await Order.findOneAndUpdate(
+            { _id: existing._id, __v: existing.__v === undefined ? { $exists: false } : existing.__v },
+            { $set: update, $inc: { __v: 1 } },
             {
                 returnDocument: "after",
                 runValidators: true,
@@ -229,15 +305,17 @@ const updateOrder = async (req, res) => {
         );
 
         if (!order) {
-            return res.status(404).json({
+            return res.status(409).json({
                 success: false,
-                message: "Order not found",
+                message: "Order changed; refresh and try again",
             });
         }
 
         res.status(200).json({
             success: true,
-            message: "Order updated successfully",
+            message: changed && (existing.approval?.state === "Pending" || existing.approval?.state === "Approved" || ["Approved", "Processing"].includes(existing.status))
+                ? "Order updated. Approval must be requested again before confirmation."
+                : "Order updated successfully",
             order,
         });
 
@@ -261,26 +339,31 @@ const updateOrderStatus = async (req, res) => {
     try {
         const { status } = req.body;
 
-        const allowedStatuses = [
-            "Draft",
-            "New",
-            "Processing",
-            "Approved",
-            "Dispatched",
-            "Delivered",
-            "Cancelled",
-        ];
-
-        if (!allowedStatuses.includes(status)) {
+        const transitions = {
+            Draft: ["New", "Cancelled"],
+            New: ["Cancelled"],
+            Approved: ["Processing", "Cancelled"],
+            Processing: ["Dispatched", "Cancelled"],
+            Dispatched: ["Delivered"],
+            Delivered: [],
+            Cancelled: [],
+        };
+        if (!Object.prototype.hasOwnProperty.call(transitions, status)) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid order status",
             });
         }
 
-        const order = await Order.findByIdAndUpdate(
-            req.params.id,
-            { status },
+        const existing = await Order.findById(req.params.id).lean();
+        if (!existing) return res.status(404).json({ success: false, message: "Order not found" });
+        if (existing.status === status) return res.json({ success: true, order: existing });
+        if (!transitions[existing.status]?.includes(status)) {
+            return res.status(409).json({ success: false, message: "This status change is not allowed; use the approval and confirmation actions" });
+        }
+        const order = await Order.findOneAndUpdate(
+            { _id: existing._id, status: existing.status, __v: existing.__v === undefined ? { $exists: false } : existing.__v },
+            { $set: { status }, $inc: { __v: 1 } },
             {
                 returnDocument: "after",
                 runValidators: true,
@@ -288,9 +371,9 @@ const updateOrderStatus = async (req, res) => {
         );
 
         if (!order) {
-            return res.status(404).json({
+            return res.status(409).json({
                 success: false,
-                message: "Order not found",
+                message: "Order changed; refresh and try again",
             });
         }
 
@@ -352,4 +435,5 @@ module.exports = {
     updateOrder,
     updateOrderStatus,
     deleteOrder,
+    getOrderOptions,
 };

@@ -1,6 +1,7 @@
 
 const mongoose = require("mongoose");
 const SalesExecutiveLead = require("../../models/salesExecutive/SalesExecutiveLead");
+const orderApprovalSchema = require("../superadmin/orderApproval");
 
 const salesOrderItemSchema = new mongoose.Schema({
   product: {
@@ -50,6 +51,7 @@ const salesOrderSchema = new mongoose.Schema({
   subtotal: { type: Number, required: true, min: 0 },
   totalDiscount: { type: Number, default: 0, min: 0 },
   totalAmount: { type: Number, required: true, min: 0 },
+  approval: { type: orderApprovalSchema, default: undefined },
   appliedSchemes: [{
     type: mongoose.Schema.Types.ObjectId,
     ref: "Scheme",

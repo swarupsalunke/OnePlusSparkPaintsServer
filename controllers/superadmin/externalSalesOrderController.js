@@ -11,8 +11,8 @@ const allowedStatuses = {
 const getExternalSalesOrders = async (req, res) => {
   try {
     const [dealerOrders, executiveOrders] = await Promise.all([
-      DealerOrder.find().populate("dealer", "name email phone").populate("items.product").lean(),
-      SalesOrder.find().populate("dealer", "name email phone").populate("salesExecutive", "name email").populate("items.product").lean(),
+      DealerOrder.find().populate("dealer", "name email phone").populate("items.product").populate("approval.approvedBy", "name role").lean(),
+      SalesOrder.find().populate("dealer", "name email phone").populate("salesExecutive", "name email").populate("items.product").populate("approval.approvedBy", "name role").lean(),
     ]);
     const normalize = (order, source) => ({
       ...order,
@@ -51,8 +51,8 @@ const updateExternalSalesOrderStatus = async (req, res) => {
     if (order.status === status) return res.json({ success: true, order });
     const transitions = {
       Draft: ["Submitted", "Cancelled"],
-      Submitted: ["Under Review", "Approved", "Cancelled"],
-      "Under Review": ["Approved", "Cancelled"],
+      Submitted: ["Under Review", "Cancelled"],
+      "Under Review": ["Cancelled"],
       Approved: ["Processing", "Cancelled"],
       Processing: ["Dispatched", "Cancelled"],
       Dispatched: ["Delivered"],
@@ -63,8 +63,8 @@ const updateExternalSalesOrderStatus = async (req, res) => {
       return res.status(400).json({ success: false, message: `Cannot change ${order.status} to ${status}` });
     }
     const updated = await models[source].findOneAndUpdate(
-      { _id: id, status: order.status },
-      { $set: { status }, $push: { trackingHistory: { status, date: new Date() } } },
+      { _id: id, status: order.status, __v: order.__v === undefined ? { $exists: false } : order.__v },
+      { $set: { status }, $push: { trackingHistory: { status, date: new Date() } }, $inc: { __v: 1 } },
       { returnDocument: "after", runValidators: true }
     );
     if (!updated) return res.status(409).json({ success: false, message: "Order status changed; refresh and try again" });

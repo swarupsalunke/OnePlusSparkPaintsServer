@@ -1560,12 +1560,17 @@ const getUserStats = async (req, res) => {
           total: {
             $sum: "$totalAmount",
           },
+          unpricedOrders: {
+            $sum: { $cond: [{ $eq: [{ $ifNull: ["$totalAmount", null] }, null] }, 1, 0] },
+          },
         },
       },
     ]);
 
     const totalSales =
       totalSalesResult[0]?.total || 0;
+    const unpricedOrders =
+      totalSalesResult[0]?.unpricedOrders || 0;
 
     // ==========================================
     // SALES OVERVIEW - SELECTED DATE RANGE
@@ -1993,6 +1998,7 @@ const getUserStats = async (req, res) => {
         totalDealers,
         totalOrders,
         totalSales,
+        unpricedOrders,
         salesOverview,
         orderStatus,
         topSellingProducts,

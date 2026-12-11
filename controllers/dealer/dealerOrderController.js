@@ -66,6 +66,7 @@ const createDealerOrder = async (req, res) => {
       dealer: dealerId,
       items,
       totalAmount,
+      approval: { state: "Not Requested" },
       status: "Submitted",
       trackingHistory: [
         {
@@ -199,10 +200,11 @@ const cancelDealerOrder = async (req, res) => {
     }
 
     const populatedOrder = await DealerOrder.findOneAndUpdate(
-      { _id: order._id, dealer: dealerId, status: order.status },
+      { _id: order._id, dealer: dealerId, status: order.status, __v: order.__v === undefined ? { $exists: false } : order.__v },
       {
         $set: { status: "Cancelled" },
         $push: { trackingHistory: { status: "Cancelled", date: new Date() } },
+        $inc: { __v: 1 },
       },
       { returnDocument: "after", runValidators: true }
     ).populate("items.product");

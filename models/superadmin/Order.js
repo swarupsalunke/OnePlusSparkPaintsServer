@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const orderApprovalSchema = require("./orderApproval");
 
 const orderItemSchema = new mongoose.Schema(
   {
@@ -16,13 +17,13 @@ const orderItemSchema = new mongoose.Schema(
 
     price: {
       type: Number,
-      required: true,
+      default: null,
       min: 0,
     },
 
     total: {
       type: Number,
-      required: true,
+      default: null,
       min: 0,
     },
   },
@@ -79,9 +80,11 @@ const orderSchema = new mongoose.Schema(
 
     totalAmount: {
       type: Number,
-      required: true,
+      default: null,
       min: 0,
     },
+
+    approval: { type: orderApprovalSchema, default: undefined },
 
     status: {
       type: String,

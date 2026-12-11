@@ -18,6 +18,8 @@ const createProduct = async (req, res) => {
       company,
       brand,
       packingSize,
+      variantFamily,
+      baseType,
       mrp,
       discountPrice,
       stockQuantity,
@@ -54,6 +56,10 @@ const createProduct = async (req, res) => {
       });
     }
 
+    if (baseType !== undefined && !Product.schema.path("baseType").enumValues.includes(baseType)) {
+      return res.status(400).json({ success: false, message: "Invalid product base" });
+    }
+
     // Check duplicate SKU
     const existingProduct = await Product.findOne({
       sku,
@@ -81,6 +87,8 @@ const createProduct = async (req, res) => {
       company: companyName,
       brand: companyName,
       packingSize,
+      variantFamily,
+      baseType,
       mrp,
       discountPrice:
         discountPrice === undefined || discountPrice === ""
@@ -262,6 +270,11 @@ const updateProduct = async (
     const updateData = {
       ...req.body,
     };
+
+    if (updateData.baseType !== undefined &&
+      !Product.schema.path("baseType").enumValues.includes(updateData.baseType)) {
+      return res.status(400).json({ success: false, message: "Invalid product base" });
+    }
 
     if (
       updateData.saleEnabled !== undefined &&
