@@ -4,10 +4,23 @@ const SalesOrder = require("../../models/salesExecutive/SalesOrder");
 const Product = require("../../models/superadmin/Product");
 const User = require("../../models/superadmin/User");
 const SalesExecutiveLead = require("../../models/salesExecutive/SalesExecutiveLead");
+const Collection = require("../../models/salesExecutive/Collection");
 const recordUserActivity = require("../../utils/recordUserActivity");
 
 const generateOrderId = () =>
   `SEO-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+const getOrderDealers = async (req, res) => {
+  try {
+    const dealers = await User.find({ role: "DEALER", status: "ACTIVE" })
+      .select("name userId mobile")
+      .sort({ name: 1 });
+    return res.status(200).json({ success: true, dealers });
+  } catch (error) {
+    console.error("Fetch order dealers error:", error);
+    return res.status(500).json({ success: false, message: "Failed to fetch dealers" });
+  }
+};
 
 // PRODUCT CATALOGUE
 const getOrderProducts = async (req, res) => {
@@ -95,6 +108,12 @@ const createSalesOrder = async (req, res) => {
         message: "Dealer not found",
       });
     }
+    if (dealerUser.role !== "DEALER" || dealerUser.status !== "ACTIVE") {
+      return res.status(400).json({
+        success: false,
+        message: "Select an active dealer account",
+      });
+    }
 
 
     if (!mongoose.isValidObjectId(lead)) {
@@ -104,7 +123,10 @@ const createSalesOrder = async (req, res) => {
       });
     }
 
-    const selectedLead = await SalesExecutiveLead.findById(lead);
+    const selectedLead = await SalesExecutiveLead.findOne({
+      _id: lead,
+      assignedTo: salesExecutiveId,
+    });
 
     if (!selectedLead) {
       return res.status(404).json({
@@ -114,7 +136,7 @@ const createSalesOrder = async (req, res) => {
     }
 
 
-    const productIds = items.map((item) => item.product);
+    const productIds = items.map((item) => item?.product);
     if (productIds.some((id) => !mongoose.isValidObjectId(id))) {
       return res.status(400).json({
         success: false,
@@ -123,6 +145,12 @@ const createSalesOrder = async (req, res) => {
     }
 
     const uniqueIds = [...new Set(productIds.map(String))];
+    if (uniqueIds.length !== productIds.length) {
+      return res.status(400).json({
+        success: false,
+        message: "Each product may only appear once in an order",
+      });
+    }
     const products = await Product.find({
       _id: { $in: uniqueIds },
       status: "ACTIVE",
@@ -140,25 +168,34 @@ const createSalesOrder = async (req, res) => {
     let subtotal = 0;
     let totalDiscount = 0;
 
-    const orderItems = items.map((item) => {
+    const orderItems = [];
+    for (const item of items) {
       const product = productMap.get(String(item.product));
       const quantity = Number(item.quantity);
-      const discount = Number(item.discount || 0);
+      const discount = Number(item.discount ?? 0);
 
       if (!Number.isFinite(quantity) || quantity < 1 || !Number.isInteger(quantity)) {
-        throw new Error(`Invalid quantity for ${product.productName}`);
+        return res.status(400).json({ success: false, message: `Invalid quantity for ${product.productName}` });
       }
 
-      // Temporary base price: use product discountPrice.
-      // Replace with dealer-specific pricing when that model is confirmed.
-      const unitPrice = Number(product.discountPrice ?? product.mrp);
+      const price = product.discountPrice > 0 ? product.discountPrice : product.mrp;
+      const unitPrice = Number(price);
+      if (price == null || price === "" || !Number.isFinite(unitPrice) || unitPrice < 0) {
+        return res.status(400).json({ success: false, message: `Invalid price for ${product.productName}` });
+      }
+      if (item.expectedUnitPrice !== undefined && Number(item.expectedUnitPrice) !== unitPrice) {
+        return res.status(409).json({
+          success: false,
+          message: `Price changed for ${product.productName}. Refresh and review the order.`,
+        });
+      }
 
       if (!Number.isFinite(discount) || discount < 0 || discount > unitPrice * quantity) {
-        throw new Error(`Invalid discount for ${product.productName}`);
+        return res.status(400).json({ success: false, message: `Invalid discount for ${product.productName}` });
       }
 
       if (quantity > Number(product.stockQuantity || 0)) {
-        throw new Error(`Insufficient stock for ${product.productName}`);
+        return res.status(400).json({ success: false, message: `Insufficient stock for ${product.productName}` });
       }
 
       const grossTotal = unitPrice * quantity;
@@ -167,7 +204,7 @@ const createSalesOrder = async (req, res) => {
       subtotal += grossTotal;
       totalDiscount += discount;
 
-      return {
+      orderItems.push({
         product: product._id,
         productName: product.productName,
         sku: product.sku || "",
@@ -176,8 +213,8 @@ const createSalesOrder = async (req, res) => {
         unitPrice,
         discount,
         lineTotal,
-      };
-    });
+      });
+    }
 
 
     const order = await SalesOrder.create({
@@ -226,10 +263,9 @@ const createSalesOrder = async (req, res) => {
   } catch (error) {
     console.error("Create Sales Order Error:", error);
 
-    return res.status(400).json({
+    return res.status(500).json({
       success: false,
       message: "Failed to create sales order",
-      error: error.message,
     });
   }
 
@@ -238,17 +274,18 @@ const createSalesOrder = async (req, res) => {
 // ORDER HISTORY
 const getSalesOrders = async (req, res) => {
   try {
-    const filter = {};
-
-    // Sales Executives see only orders they created.
-    if (req.user?.userId) filter.salesExecutive = req.user.userId;
+    if (!req.user?.userId) {
+      return res.status(401).json({ success: false, message: "Sales Executive authentication required" });
+    }
+    const filter = { salesExecutive: req.user.userId };
     if (req.query.status) filter.status = req.query.status;
     if (req.query.dealer && mongoose.isValidObjectId(req.query.dealer)) {
       filter.dealer = req.query.dealer;
     }
 
     const orders = await SalesOrder.find(filter)
-      .populate("dealer", "name email")
+      .populate("dealer", "name email mobile")
+      .populate("lead", "customerName contactDetails businessType")
       .populate("items.product")
       .sort({ createdAt: -1 });
 
@@ -336,20 +373,70 @@ const updateSalesOrderStatus = async (req, res) => {
       });
     }
     const wasDraft = order.status === "Draft";
-    order.status = status;
-    order.trackingHistory.push({ status, date: new Date() });
-    await order.save();
+    if (status === "Cancelled" && await Collection.exists({
+      salesOrder: order._id,
+      status: { $ne: "Rejected" },
+    })) {
+      return res.status(409).json({
+        success: false,
+        message: "This order has payment entries and cannot be cancelled. Contact an administrator.",
+      });
+    }
+    if (wasDraft && status === "Submitted") {
+      const dealer = await User.findById(order.dealer);
+      if (!dealer || dealer.role !== "DEALER" || dealer.status !== "ACTIVE") {
+        return res.status(409).json({
+          success: false,
+          message: "The dealer is no longer active. Create a new order for an active dealer.",
+        });
+      }
+
+      const productIds = [...new Set(order.items.map((item) => String(item.product)))];
+      const products = await Product.find({
+        _id: { $in: productIds },
+        status: "ACTIVE",
+        saleEnabled: { $ne: false },
+      });
+      const productMap = new Map(products.map((product) => [String(product._id), product]));
+      const quantities = new Map();
+      for (const item of order.items) {
+        const id = String(item.product);
+        const product = productMap.get(id);
+        const quantity = (quantities.get(id) || 0) + Number(item.quantity);
+        quantities.set(id, quantity);
+        const price = product && (product.discountPrice > 0 ? product.discountPrice : product.mrp);
+        if (!product || !Number.isInteger(quantity) || quantity < 1 ||
+            quantity > Number(product.stockQuantity || 0) || price == null || price === "" ||
+            !Number.isFinite(Number(price)) || Number(price) !== item.unitPrice) {
+          return res.status(409).json({
+            success: false,
+            message: "A product's price or stock has changed. Create a new order with current details.",
+          });
+        }
+      }
+    }
+    const updatedOrder = await SalesOrder.findOneAndUpdate(
+      { _id: order._id, salesExecutive: req.user.userId, status: order.status },
+      { $set: { status }, $push: { trackingHistory: { status, date: new Date() } } },
+      { new: true, runValidators: true }
+    );
+    if (!updatedOrder) {
+      return res.status(409).json({
+        success: false,
+        message: "Order status changed. Refresh and try again.",
+      });
+    }
 
     if (wasDraft && status === "Submitted") {
       await recordUserActivity({
         userId: req.user.userId,
         role: "SALES_EXECUTIVE",
         activityType: "SALES_ORDER_SUBMISSION",
-        referenceId: order._id,
+        referenceId: updatedOrder._id,
         metadata: {
-          orderId: order.orderId,
-          dealerId: order.dealer,
-          totalAmount: order.totalAmount,
+          orderId: updatedOrder.orderId,
+          dealerId: updatedOrder.dealer,
+          totalAmount: updatedOrder.totalAmount,
         },
       });
     }
@@ -357,7 +444,7 @@ const updateSalesOrderStatus = async (req, res) => {
     res.status(200).json({
       success: true,
       message: "Order status updated",
-      order,
+      order: updatedOrder,
     });
   } catch (error) {
     res.status(500).json({
@@ -369,6 +456,7 @@ const updateSalesOrderStatus = async (req, res) => {
 };
 
 module.exports = {
+  getOrderDealers,
   getOrderProducts,
   createSalesOrder,
   getSalesOrders,

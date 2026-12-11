@@ -1,331 +1,166 @@
+const mongoose = require("mongoose");
 const FollowUp = require("../../models/salesExecutive/followUpModel");
 const recordUserActivity = require("../../utils/recordUserActivity");
 
-// CREATE FOLLOW-UP
+const fields = [
+  "customerType", "customerName", "phone", "reason", "followUpDate",
+  "followUpTime", "notes", "status", "nextFollowUpDate",
+];
+
+const executiveId = (req, res) => {
+  const id = req.user?.userId || req.user?._id || req.user?.id;
+  if (!mongoose.isValidObjectId(id)) {
+    res.status(401).json({ success: false, message: "Valid Sales Executive authentication is required" });
+    return null;
+  }
+  return id;
+};
+
+const isDate = (value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+};
+
+const validateData = (body, existing = {}) => {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { error: "Invalid follow-up data" };
+  }
+  const data = {};
+  for (const field of fields) {
+    const value = body[field] === undefined ? existing[field] : body[field];
+    if (value != null && typeof value !== "string") {
+      return { error: `Invalid ${field}` };
+    }
+    data[field] = (value ?? "").trim();
+  }
+  if (!data.status) data.status = "Pending";
+  if (!data.customerName) return { error: "Customer name is required" };
+  for (const field of ["customerType", "reason", "status"]) {
+    if (!FollowUp.schema.path(field).enumValues.includes(data[field])) {
+      return { error: `Invalid ${field}` };
+    }
+  }
+  if (!isDate(data.followUpDate)) return { error: "Enter a valid follow-up date" };
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(data.followUpTime)) {
+    return { error: "Enter a valid follow-up time" };
+  }
+  if (data.nextFollowUpDate && !isDate(data.nextFollowUpDate)) {
+    return { error: "Enter a valid next follow-up date" };
+  }
+  if (data.status === "Rescheduled" && !data.nextFollowUpDate) {
+    return { error: "Next follow-up date is required when rescheduling" };
+  }
+  if (data.nextFollowUpDate && data.nextFollowUpDate < data.followUpDate) {
+    return { error: "Next follow-up date cannot be earlier than the current follow-up date" };
+  }
+  return { data };
+};
+
+const findOwned = async (req, res, id) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    res.status(400).json({ success: false, message: "Invalid follow-up ID" });
+    return null;
+  }
+  const followUp = await FollowUp.findOne({ _id: req.params.id, salesExecutiveId: id });
+  if (!followUp) res.status(404).json({ success: false, message: "Follow-up not found" });
+  return followUp;
+};
+
+const handleError = (res, error, action) => {
+  console.error(`${action} follow-up error:`, error);
+  if (error.name === "VersionError") {
+    return res.status(409).json({ success: false, message: "Follow-up changed. Refresh and try again." });
+  }
+  if (error.name === "ValidationError" || error.name === "CastError") {
+    return res.status(400).json({ success: false, message: error.message });
+  }
+  return res.status(500).json({ success: false, message: `Failed to ${action.toLowerCase()} follow-up` });
+};
+
 exports.createFollowUp = async (req, res) => {
+  const id = executiveId(req, res);
+  if (!id) return;
+  const result = validateData(req.body);
+  if (result.error) return res.status(400).json({ success: false, message: result.error });
   try {
-    const {
-      customerType,
-      customerName,
-      phone,
-      reason,
-      followUpDate,
-      followUpTime,
-      notes,
-      status,
-      nextFollowUpDate,
-    } = req.body;
-
-    if (
-      !customerType ||
-      !customerName?.trim() ||
-      !reason ||
-      !followUpDate ||
-      !followUpTime
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Please provide all required follow-up details",
-      });
-    }
-
-    const followUp = await FollowUp.create({
-      salesExecutiveId: req.user?._id || req.user?.id || null,
-      customerType,
-      customerName: customerName.trim(),
-      phone: phone || "",
-      reason,
-      followUpDate,
-      followUpTime,
-      notes: notes || "",
-      status: status || "Pending",
-      nextFollowUpDate: nextFollowUpDate || "",
-    });
-
+    const followUp = await FollowUp.create({ ...result.data, salesExecutiveId: id });
     await recordUserActivity({
-      userId: followUp.salesExecutiveId,
-      role: "SALES_EXECUTIVE",
-      activityType: "SALES_FOLLOWUP_CREATE",
+      userId: id, role: "SALES_EXECUTIVE", activityType: "SALES_FOLLOWUP_CREATE",
       referenceId: followUp._id,
-      metadata: {
-        customerName: followUp.customerName,
-        customerType: followUp.customerType,
-        reason: followUp.reason,
-        status: followUp.status,
-      },
+      metadata: { customerName: followUp.customerName, customerType: followUp.customerType, reason: followUp.reason, status: followUp.status },
     });
-
-
-
-    return res.status(201).json({
-      success: true,
-      message: "Follow-up created successfully",
-      followUp,
-    });
+    return res.status(201).json({ success: true, message: "Follow-up created successfully", followUp });
   } catch (error) {
-    console.error("Create follow-up error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Failed to create follow-up",
-      error: error.message,
-    });
+    return handleError(res, error, "Create");
   }
 };
 
-// GET FOLLOW-UPS
 exports.getFollowUps = async (req, res) => {
+  const id = executiveId(req, res);
+  if (!id) return;
   try {
-    const filter = {};
-
-    if (req.user?._id || req.user?.id) {
-      filter.salesExecutiveId = req.user._id || req.user.id;
-    }
-
-    const followUps = await FollowUp.find(filter).sort({
-      followUpDate: 1,
-      followUpTime: 1,
-      createdAt: -1,
+    const followUps = await FollowUp.find({ salesExecutiveId: id }).sort({
+      followUpDate: 1, followUpTime: 1, createdAt: -1,
     });
-
-    return res.status(200).json({
-      success: true,
-      count: followUps.length,
-      followUps,
-    });
+    return res.status(200).json({ success: true, count: followUps.length, followUps });
   } catch (error) {
-    console.error("Get follow-ups error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Failed to fetch follow-ups",
-      error: error.message,
-    });
+    return handleError(res, error, "Fetch");
   }
 };
 
-// GET SINGLE FOLLOW-UP
 exports.getFollowUpById = async (req, res) => {
+  const id = executiveId(req, res);
+  if (!id) return;
   try {
-    const followUp = await FollowUp.findById(req.params.id);
-
-    if (!followUp) {
-      return res.status(404).json({
-        success: false,
-        message: "Follow-up not found",
-      });
-    }
-
-    if (
-      (req.user?._id || req.user?.id) &&
-      String(followUp.salesExecutiveId) !==
-      String(req.user._id || req.user.id)
-    ) {
-      return res.status(403).json({
-        success: false,
-        message: "You are not authorized to access this follow-up",
-      });
-    }
-
-    return res.status(200).json({
-      success: true,
-      followUp,
-    });
+    const followUp = await findOwned(req, res, id);
+    if (!followUp) return;
+    return res.status(200).json({ success: true, followUp });
   } catch (error) {
-    console.error("Get follow-up error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Failed to fetch follow-up",
-      error: error.message,
-    });
+    return handleError(res, error, "Fetch");
   }
 };
 
-// UPDATE FOLLOW-UP
-exports.updateFollowUp = async (req, res) => {
+const update = async (req, res, statusOnly) => {
+  const id = executiveId(req, res);
+  if (!id) return;
+  if (statusOnly && (!req.body || !["Pending", "Completed", "Rescheduled"].includes(req.body.status))) {
+    return res.status(400).json({ success: false, message: "Invalid follow-up status" });
+  }
   try {
-    const followUp = await FollowUp.findById(req.params.id);
-
-    if (!followUp) {
-      return res.status(404).json({
-        success: false,
-        message: "Follow-up not found",
-      });
-    }
-
-    if (
-      (req.user?._id || req.user?.id) &&
-      String(followUp.salesExecutiveId) !==
-      String(req.user._id || req.user.id)
-    ) {
-      return res.status(403).json({
-        success: false,
-        message: "You are not authorized to update this follow-up",
-      });
-    }
-
-    const allowedFields = [
-      "customerType",
-      "customerName",
-      "phone",
-      "reason",
-      "followUpDate",
-      "followUpTime",
-      "notes",
-      "status",
-      "nextFollowUpDate",
-    ];
-
-    allowedFields.forEach((field) => {
-      if (req.body[field] !== undefined) {
-        followUp[field] =
-          field === "customerName"
-            ? req.body[field].trim()
-            : req.body[field];
-      }
-    });
-
+    const followUp = await findOwned(req, res, id);
+    if (!followUp) return;
+    const body = statusOnly
+      ? { status: req.body.status, ...(req.body.nextFollowUpDate !== undefined ? { nextFollowUpDate: req.body.nextFollowUpDate } : {}) }
+      : req.body;
+    const result = validateData(body, followUp);
+    if (result.error) return res.status(400).json({ success: false, message: result.error });
+    Object.assign(followUp, result.data);
     await followUp.save();
-
     await recordUserActivity({
-      userId: followUp.salesExecutiveId,
-      role: "SALES_EXECUTIVE",
-      activityType: "SALES_FOLLOWUP_UPDATE",
+      userId: id, role: "SALES_EXECUTIVE",
+      activityType: statusOnly ? "SALES_FOLLOWUP_STATUS_UPDATE" : "SALES_FOLLOWUP_UPDATE",
       referenceId: followUp._id,
-      metadata: {
-        customerName: followUp.customerName,
-        status: followUp.status,
-      },
+      metadata: { customerName: followUp.customerName, status: followUp.status, nextFollowUpDate: followUp.nextFollowUpDate },
     });
-
-    return res.status(200).json({
-      success: true,
-      message: "Follow-up updated successfully",
-      followUp,
-    });
+    return res.status(200).json({ success: true, message: "Follow-up updated successfully", followUp });
   } catch (error) {
-    console.error("Update follow-up error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Failed to update follow-up",
-      error: error.message,
-    });
+    return handleError(res, error, "Update");
   }
 };
 
-// UPDATE FOLLOW-UP STATUS
-exports.updateFollowUpStatus = async (req, res) => {
-  try {
-    const { status, nextFollowUpDate } = req.body;
+exports.updateFollowUp = (req, res) => update(req, res, false);
+exports.updateFollowUpStatus = (req, res) => update(req, res, true);
 
-    if (!["Pending", "Completed", "Rescheduled"].includes(status)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid follow-up status",
-      });
-    }
-
-    if (status === "Rescheduled" && !nextFollowUpDate) {
-      return res.status(400).json({
-        success: false,
-        message: "Next follow-up date is required when rescheduling",
-      });
-    }
-
-    const followUp = await FollowUp.findById(req.params.id);
-
-    if (!followUp) {
-      return res.status(404).json({
-        success: false,
-        message: "Follow-up not found",
-      });
-    }
-
-    if (
-      (req.user?._id || req.user?.id) &&
-      String(followUp.salesExecutiveId) !==
-      String(req.user._id || req.user.id)
-    ) {
-      return res.status(403).json({
-        success: false,
-        message: "You are not authorized to update this follow-up",
-      });
-    }
-
-    followUp.status = status;
-
-    if (status === "Rescheduled") {
-      followUp.nextFollowUpDate = nextFollowUpDate;
-    }
-
-    await followUp.save();
-
-    await recordUserActivity({
-      userId: followUp.salesExecutiveId,
-      role: "SALES_EXECUTIVE",
-      activityType: "SALES_FOLLOWUP_STATUS_UPDATE",
-      referenceId: followUp._id,
-      metadata: {
-        customerName: followUp.customerName,
-        status: followUp.status,
-        nextFollowUpDate: followUp.nextFollowUpDate,
-      },
-    });
-
-    return res.status(200).json({
-      success: true,
-      message: "Follow-up status updated successfully",
-      followUp,
-    });
-  } catch (error) {
-    console.error("Update follow-up status error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Failed to update follow-up status",
-      error: error.message,
-    });
-  }
-};
-
-// DELETE FOLLOW-UP
 exports.deleteFollowUp = async (req, res) => {
+  const id = executiveId(req, res);
+  if (!id) return;
   try {
-    const followUp = await FollowUp.findById(req.params.id);
-
-    if (!followUp) {
-      return res.status(404).json({
-        success: false,
-        message: "Follow-up not found",
-      });
-    }
-
-    if (
-      (req.user?._id || req.user?.id) &&
-      String(followUp.salesExecutiveId) !==
-      String(req.user._id || req.user.id)
-    ) {
-      return res.status(403).json({
-        success: false,
-        message: "You are not authorized to delete this follow-up",
-      });
-    }
-
+    const followUp = await findOwned(req, res, id);
+    if (!followUp) return;
     await followUp.deleteOne();
-
-    return res.status(200).json({
-      success: true,
-      message: "Follow-up deleted successfully",
-    });
+    return res.status(200).json({ success: true, message: "Follow-up deleted successfully" });
   } catch (error) {
-    console.error("Delete follow-up error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Failed to delete follow-up",
-      error: error.message,
-    });
+    return handleError(res, error, "Delete");
   }
 };

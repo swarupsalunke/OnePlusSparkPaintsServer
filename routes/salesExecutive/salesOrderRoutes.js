@@ -3,6 +3,7 @@ const express = require("express");
 const router = express.Router();
 
 const {
+  getOrderDealers,
   getOrderProducts,
   createSalesOrder,
   getSalesOrders,
@@ -16,6 +17,7 @@ const roleMiddleware = require("../../middleware/roleMiddleware");
 router.use(authMiddleware, roleMiddleware("SALES_EXECUTIVE"));
 
 router.get("/products", getOrderProducts);
+router.get("/dealers", getOrderDealers);
 router.post("/", createSalesOrder);
 router.get("/", getSalesOrders);
 router.get("/:id", getSalesOrderById);

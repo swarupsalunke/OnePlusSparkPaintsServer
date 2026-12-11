@@ -3,6 +3,9 @@ const mongoose = require("mongoose");
 const Target = require("../../models/salesExecutive/Target");
 const SalesOrder = require("../../models/salesExecutive/SalesOrder");
 const User = require("../../models/superadmin/User");
+const Collection = require("../../models/salesExecutive/Collection");
+const DealerRegistration = require("../../models/salesExecutive/DealerRegistration");
+const PainterRegistration = require("../../models/salesExecutive/PainterRegistration");
 
 
 const isValidId = (id) => mongoose.isValidObjectId(id);
@@ -315,17 +318,31 @@ const getMyTargetDashboard = async (req, res) => {
         );
 
         const monthly = dashboard.find((item) => item.periodType === "MONTHLY");
+        const { start, end } = getPeriodDates("MONTHLY", year, month, quarter);
+        const executiveObjectId = new mongoose.Types.ObjectId(String(salesExecutiveId));
+        const [collections, newDealers, newPainters] = await Promise.all([
+            Collection.aggregate([
+                { $match: { salesExecutive: executiveObjectId, status: "Verified", paymentDate: { $gte: start, $lt: end } } },
+                { $group: { _id: null, total: { $sum: "$paymentAmount" } } },
+            ]),
+            DealerRegistration.countDocuments({ salesExecutive: salesExecutiveId, createdAt: { $gte: start, $lt: end } }),
+            PainterRegistration.countDocuments({ salesExecutive: salesExecutiveId, createdAt: { $gte: start, $lt: end } }),
+        ]);
 
         return res.status(200).json({
             success: true,
             message: "Target dashboard fetched successfully",
             period: { year, month, quarter },
+            salesExecutive: { _id: String(salesExecutiveId) },
             salesRule: "Only Delivered orders count toward sales achievement",
             dashboard,
             performanceIndicators: {
                 salesValue: monthly?.achievedAmount || 0,
                 deliveredOrders: monthly?.orderCount || 0,
                 productVolume: monthly?.productVolume || 0,
+                collections: collections[0]?.total || 0,
+                newDealers,
+                newPainters,
             },
         });
     } catch (error) {

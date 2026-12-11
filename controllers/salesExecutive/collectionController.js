@@ -31,10 +31,11 @@ const getVerifiedCollections = async (salesOrderId) => {
 };
 
 const calculateCollectedAmount = (collections) =>
-    collections.reduce(
-        (total, collection) => total + Number(collection.paymentAmount || 0),
-        0
-    );
+    collections.reduce((total, collection) =>
+        total + Math.round(Number(collection.paymentAmount || 0) * 100), 0);
+
+const outstandingInPaise = (order, collections) =>
+    Math.max(0, Math.round(Number(order.totalAmount) * 100) - calculateCollectedAmount(collections));
 
 const getFileUrl = (file) => file?.path || "";
 
@@ -54,18 +55,23 @@ const getOutstandingInvoices = async (req, res) => {
             salesExecutive: salesExecutiveId,
             status: { $nin: ["Draft", "Cancelled"] },
         })
-            .populate("dealer", "name email")
+            .populate("dealer", "name email mobile")
             .sort({ createdAt: -1 });
 
-        const invoices = await Promise.all(
-            orders.map(async (order) => {
-                const collections = await getVerifiedCollections(order._id);
-                const collectedAmount = calculateCollectedAmount(collections);
-
-                const outstandingAmount = Math.max(
-                    0,
-                    Number(order.totalAmount) - collectedAmount
-                );
+        const payments = orders.length ? await Collection.find({
+            salesOrder: { $in: orders.map((order) => order._id) },
+            status: "Verified",
+        }) : [];
+        const paymentsByOrder = new Map();
+        for (const payment of payments) {
+            const key = String(payment.salesOrder);
+            if (!paymentsByOrder.has(key)) paymentsByOrder.set(key, []);
+            paymentsByOrder.get(key).push(payment);
+        }
+        const invoices = orders.map((order) => {
+                const collections = paymentsByOrder.get(String(order._id)) || [];
+                const collectedAmount = calculateCollectedAmount(collections) / 100;
+                const outstandingAmount = outstandingInPaise(order, collections) / 100;
 
                 const collectionStatus =
                     outstandingAmount === 0
@@ -85,8 +91,7 @@ const getOutstandingInvoices = async (req, res) => {
                     orderStatus: order.status,
                     createdAt: order.createdAt,
                 };
-            })
-        );
+            });
 
         // Only invoices with an outstanding balance are returned.
         const outstandingInvoices = invoices.filter(
@@ -137,10 +142,11 @@ const createCollection = async (req, res) => {
 
         const amount = Number(paymentAmount);
 
-        if (!Number.isFinite(amount) || amount <= 0) {
+        if (!Number.isFinite(amount) || amount <= 0 ||
+            Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-8) {
             return res.status(400).json({
                 success: false,
-                message: "Payment amount must be greater than zero",
+                message: "Payment amount must be greater than zero and have at most two decimal places",
             });
         }
 
@@ -177,13 +183,7 @@ const createCollection = async (req, res) => {
 
         const verifiedCollections = await getVerifiedCollections(order._id);
 
-        const previouslyCollected =
-            calculateCollectedAmount(verifiedCollections);
-
-        const outstandingAmount = Math.max(
-            0,
-            Number(order.totalAmount) - previouslyCollected
-        );
+        const outstandingAmount = outstandingInPaise(order, verifiedCollections) / 100;
 
         if (outstandingAmount <= 0) {
             return res.status(400).json({
@@ -363,10 +363,10 @@ const updateCollectionVerification = async (req, res) => {
         if (status === "Verified") {
             const order = await SalesOrder.findById(collection.salesOrder);
 
-            if (!order || order.status === "Cancelled") {
+            if (!order || ["Draft", "Cancelled"].includes(order.status)) {
                 return res.status(400).json({
                     success: false,
-                    message: "Collection cannot be verified because its order is missing or cancelled",
+                    message: "Collection cannot be verified because its order is missing or ineligible",
                 });
             }
 
@@ -376,12 +376,7 @@ const updateCollectionVerification = async (req, res) => {
                 status: "Verified",
             });
 
-            const alreadyCollected = otherVerifiedPayments.reduce(
-                (total, item) => total + Number(item.paymentAmount || 0),
-                0
-            );
-
-            if (alreadyCollected + collection.paymentAmount > order.totalAmount) {
+            if (Math.round(Number(collection.paymentAmount) * 100) > outstandingInPaise(order, otherVerifiedPayments)) {
                 return res.status(400).json({
                     success: false,
                     message: "Verifying this payment would exceed the invoice amount",
@@ -389,27 +384,37 @@ const updateCollectionVerification = async (req, res) => {
             }
 
             collection.invoiceAmount = order.totalAmount;
-            collection.verifiedBy = adminId;
-            collection.verifiedAt = new Date();
-        } else {
-            collection.verifiedBy = adminId;
-            collection.verifiedAt = new Date();
         }
 
-        collection.status = status;
-
+        let updatedRemarks = collection.remarks || "";
         if (remarks.trim()) {
-            collection.remarks = collection.remarks
-                ? `${collection.remarks}\nAdmin: ${remarks.trim()}`
+            updatedRemarks = updatedRemarks
+                ? `${updatedRemarks}\nAdmin: ${remarks.trim()}`
                 : `Admin: ${remarks.trim()}`;
         }
 
-        await collection.save();
+        const updated = await Collection.findOneAndUpdate(
+            { _id: id, status: "Pending" },
+            { $set: {
+                status,
+                verifiedBy: adminId,
+                verifiedAt: new Date(),
+                invoiceAmount: collection.invoiceAmount,
+                remarks: updatedRemarks,
+            } },
+            { new: true, runValidators: true }
+        );
+        if (!updated) {
+            return res.status(409).json({
+                success: false,
+                message: "Collection was already reviewed. Refresh and try again.",
+            });
+        }
 
         return res.status(200).json({
             success: true,
             message: `Collection ${status.toLowerCase()} successfully`,
-            collection,
+            collection: updated,
         });
     } catch (error) {
         return res.status(500).json({

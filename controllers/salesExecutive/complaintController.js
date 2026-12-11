@@ -2,6 +2,8 @@
 const mongoose = require("mongoose");
 const Complaint = require("../../models/salesExecutive/Complaint");
 const User = require("../../models/superadmin/User");
+const PainterProfile = require("../../models/painter/PainterProfile");
+const Product = require("../../models/superadmin/Product");
 
 // Generate Complaint ID
 const generateComplaintId = () => {
@@ -31,7 +33,7 @@ const createComplaint = async (req, res) => {
     }
 
     const { complaintType, painter, dealer, product, priority, description } =
-      req.body;
+      req.body || {};
 
     const allowedTypes = ["PAINTER", "DEALER", "PRODUCT", "SERVICE"];
     const allowedPriorities = ["LOW", "MEDIUM", "HIGH"];
@@ -50,10 +52,10 @@ const createComplaint = async (req, res) => {
       });
     }
 
-    if (!description || !description.trim()) {
+    if (typeof description !== "string" || !description.trim() || description.trim().length > 3000) {
       return res.status(400).json({
         success: false,
-        message: "Complaint description is required",
+        message: "Complaint description must be between 1 and 3000 characters",
       });
     }
 
@@ -80,6 +82,18 @@ const createComplaint = async (req, res) => {
         return res.status(400).json({
           success: false,
           message: `Please select a valid ${complaintType.toLowerCase()}`,
+        });
+      }
+
+      const entity = complaintType === "PAINTER"
+        ? await PainterProfile.exists({ _id: selectedEntity })
+        : complaintType === "DEALER"
+          ? await User.exists({ _id: selectedEntity, role: "DEALER" })
+          : await Product.exists({ _id: selectedEntity });
+      if (!entity) {
+        return res.status(404).json({
+          success: false,
+          message: `Selected ${complaintType.toLowerCase()} not found`,
         });
       }
     }
@@ -131,7 +145,7 @@ const getMyComplaints = async (req, res) => {
       });
     }
 
-    const complaints = await Complaint.find()
+    const complaints = await Complaint.find({ createdBy: userId })
   .populate("painter", "name mobile email city painterId")
   .populate("dealer", "name userId mobile email")
   .populate("product")

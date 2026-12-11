@@ -4,7 +4,7 @@ const followUpSchema = new mongoose.Schema(
   {
     salesExecutiveId: {
       type: mongoose.Schema.Types.ObjectId,
-      default: null,
+      required: true,
       index: true,
     },
 
@@ -68,6 +68,7 @@ const followUpSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+    optimisticConcurrency: true,
   }
 );
 

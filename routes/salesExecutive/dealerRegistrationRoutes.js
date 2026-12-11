@@ -9,15 +9,13 @@ const {
 
 const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
-const upload = require("../../middleware/uploadMiddleware");
+const registrationUpload = require("../../middleware/registrationUpload");
 
 router.use(authMiddleware, roleMiddleware("SALES_EXECUTIVE"));
 
 router.get("/", getDealerRegistrations);
 
-router.post(
-  "/",
-  upload.fields([
+const uploadDocuments = registrationUpload([
     { name: "gstCertificate", maxCount: 1 },
     { name: "panCard", maxCount: 1 },
     { name: "aadhaar", maxCount: 1 },
@@ -25,8 +23,9 @@ router.post(
     { name: "businessLicence", maxCount: 1 },
     { name: "cancelledCheque", maxCount: 1 },
     { name: "bankPassbook", maxCount: 1 },
-  ]),
-  createDealerRegistration
-);
+  ]);
+
+router.post("/", uploadDocuments, createDealerRegistration);
+router.patch("/:id", uploadDocuments, createDealerRegistration);
 
 module.exports = router;

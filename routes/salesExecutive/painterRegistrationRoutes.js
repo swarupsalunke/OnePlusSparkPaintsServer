@@ -9,7 +9,7 @@ const {
 
 const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
-const upload = require("../../middleware/uploadMiddleware");
+const registrationUpload = require("../../middleware/registrationUpload");
 
 router.use(authMiddleware, roleMiddleware("SALES_EXECUTIVE"));
 
@@ -20,16 +20,15 @@ router.get("/", getPainterRegistrations);
 router.get("/:id", getPainterRegistrationById);
 
 // Submit painter registration with documents
-router.post(
-  "/",
-  upload.fields([
+const uploadDocuments = registrationUpload([
     { name: "aadhaar", maxCount: 1 },
     { name: "panCard", maxCount: 1 },
     { name: "profilePhoto", maxCount: 1 },
     { name: "passbook", maxCount: 1 },
     { name: "cancelledCheque", maxCount: 1 },
-  ]),
-  createPainterRegistration
-);
+  ]);
+
+router.post("/", uploadDocuments, createPainterRegistration);
+router.patch("/:id", uploadDocuments, createPainterRegistration);
 
 module.exports = router;

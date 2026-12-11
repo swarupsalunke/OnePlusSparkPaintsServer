@@ -11,7 +11,7 @@ const {
 
 const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
-const uploadMiddleware = require("../../middleware/uploadMiddleware");
+const uploadMiddleware = require("../../middleware/salesExecutiveComplaintUpload");
 
 // All routes require authentication
 router.use(authMiddleware);

@@ -48,18 +48,8 @@ exports.createPainterRegistration = async (req, res) => {
       ifscCode,
     } = req.body;
 
-    if (
-      !name ||
-      !mobile ||
-      !address ||
-      !city ||
-      !serviceableArea ||
-      experience === undefined ||
-      experience === "" ||
-      !specialization ||
-      !bankAccountNumber ||
-      !ifscCode
-    ) {
+    if ([name, mobile, address, city, serviceableArea, experience, specialization, bankAccountNumber, ifscCode]
+      .some((value) => value == null || !String(value).trim())) {
       return res.status(400).json({
         success: false,
         message: "Please fill all required painter details.",
@@ -67,12 +57,12 @@ exports.createPainterRegistration = async (req, res) => {
     }
 
     if (
-      !Number.isFinite(Number(experience)) ||
+      !Number.isInteger(Number(experience)) ||
       Number(experience) < 0
     ) {
       return res.status(400).json({
         success: false,
-        message: "Experience must be a valid non-negative number.",
+        message: "Experience must be a non-negative whole number.",
       });
     }
 
@@ -92,12 +82,34 @@ exports.createPainterRegistration = async (req, res) => {
       });
     }
 
+    let existing;
+    if (req.params?.id) {
+      if (!mongoose.isValidObjectId(req.params.id)) {
+        return res.status(400).json({ success: false, message: "Invalid registration ID." });
+      }
+      existing = await PainterRegistration.findOne({
+        _id: req.params.id,
+        salesExecutive: salesExecutive._id,
+      });
+      if (!existing) return res.status(404).json({ success: false, message: "Painter registration not found." });
+      if (existing.status !== "CORRECTION_REQUIRED") {
+        return res.status(409).json({ success: false, message: "Only registrations requiring correction can be resubmitted." });
+      }
+    }
+
     const normalizedMobile = String(mobile).trim();
     const normalizedEmail = String(email || "").trim().toLowerCase();
+    if (!/^\d{10}$/.test(normalizedMobile)) {
+      return res.status(400).json({ success: false, message: "Enter a valid 10-digit mobile number." });
+    }
+    if (normalizedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ success: false, message: "Enter a valid email address." });
+    }
 
     // Check existing User mobile
     const existingUser = await User.findOne({
       mobile: normalizedMobile,
+      ...(existing?.painterUser ? { _id: { $ne: existing.painterUser } } : {}),
     });
 
     if (existingUser) {
@@ -111,6 +123,7 @@ exports.createPainterRegistration = async (req, res) => {
     const existingRegistration = await PainterRegistration.findOne({
       mobile: normalizedMobile,
       status: { $ne: "REJECTED" },
+      ...(existing ? { _id: { $ne: existing._id } } : {}),
     });
 
     if (existingRegistration) {
@@ -124,6 +137,7 @@ exports.createPainterRegistration = async (req, res) => {
     if (normalizedEmail) {
       const existingEmail = await User.findOne({
         email: normalizedEmail,
+        ...(existing?.painterUser ? { _id: { $ne: existing.painterUser } } : {}),
       });
 
       if (existingEmail) {
@@ -136,6 +150,7 @@ exports.createPainterRegistration = async (req, res) => {
       const existingPainterEmail = await PainterRegistration.findOne({
         email: normalizedEmail,
         status: { $ne: "REJECTED" },
+        ...(existing ? { _id: { $ne: existing._id } } : {}),
       });
 
       if (existingPainterEmail) {
@@ -148,11 +163,11 @@ exports.createPainterRegistration = async (req, res) => {
 
     const files = req.files || {};
 
-    const aadhaar = getFileUrl(files.aadhaar?.[0]);
-    const profilePhoto = getFileUrl(files.profilePhoto?.[0]);
-    const panCard = getFileUrl(files.panCard?.[0]);
-    const passbook = getFileUrl(files.passbook?.[0]);
-    const cancelledCheque = getFileUrl(files.cancelledCheque?.[0]);
+    const aadhaar = getFileUrl(files.aadhaar?.[0]) || existing?.aadhaar || "";
+    const profilePhoto = getFileUrl(files.profilePhoto?.[0]) || existing?.profilePhoto || "";
+    const panCard = getFileUrl(files.panCard?.[0]) || existing?.panCard || "";
+    const passbook = getFileUrl(files.passbook?.[0]) || existing?.passbook || "";
+    const cancelledCheque = getFileUrl(files.cancelledCheque?.[0]) || existing?.cancelledCheque || "";
 
     if (!aadhaar || !profilePhoto) {
       return res.status(400).json({
@@ -168,9 +183,7 @@ exports.createPainterRegistration = async (req, res) => {
       });
     }
 
-    const registration = await PainterRegistration.create({
-      registrationId: generateRegistrationId(),
-      salesExecutive: salesExecutive._id,
+    const details = {
       name: String(name).trim(),
       mobile: normalizedMobile,
       email: normalizedEmail,
@@ -187,20 +200,37 @@ exports.createPainterRegistration = async (req, res) => {
       passbook,
       cancelledCheque,
       status: "PENDING",
-    });
+    };
+    const registration = existing
+      ? await PainterRegistration.findOneAndUpdate(
+          { _id: existing._id, salesExecutive: salesExecutive._id, status: "CORRECTION_REQUIRED" },
+          { $set: { ...details, adminRemarks: "", reviewedBy: null, reviewedAt: null } },
+          { new: true, runValidators: true }
+        )
+      : await PainterRegistration.create({
+          registrationId: generateRegistrationId(),
+          salesExecutive: salesExecutive._id,
+          ...details,
+        });
+    if (!registration) return res.status(409).json({ success: false, message: "Registration status changed. Refresh and try again." });
 
-    return res.status(201).json({
+    return res.status(existing ? 200 : 201).json({
       success: true,
-      message: "Painter registration submitted successfully.",
+      message: existing ? "Painter registration resubmitted successfully." : "Painter registration submitted successfully.",
       data: registration,
     });
   } catch (error) {
     console.error("Create Painter Registration Error:", error);
 
+    if (error.code === 11000) {
+      return res.status(409).json({ success: false, message: "Duplicate painter registration." });
+    }
+    if (error.name === "ValidationError") {
+      return res.status(400).json({ success: false, message: error.message });
+    }
     return res.status(500).json({
       success: false,
       message: "Failed to submit painter registration.",
-      error: error.message,
     });
   }
 };
@@ -216,6 +246,9 @@ exports.getPainterRegistrations = async (req, res) => {
     // Sales Executive sees their own registrations.
     // SUPER_ADMIN can see all registrations.
     if (req.user.role === "SALES_EXECUTIVE") {
+      if (!mongoose.isValidObjectId(req.user.userId)) {
+        return res.status(401).json({ success: false, message: "Invalid Sales Executive session." });
+      }
       filter.salesExecutive = req.user.userId;
     } else if (req.user.role !== "SUPER_ADMIN") {
       return res.status(403).json({
@@ -294,7 +327,15 @@ exports.getPainterRegistrationById = async (req, res) => {
       });
     }
 
-    const registration = await PainterRegistration.findById(id)
+    if (!["SALES_EXECUTIVE", "SUPER_ADMIN"].includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: "You are not authorized to view this registration." });
+    }
+    if (req.user.role === "SALES_EXECUTIVE" && !mongoose.isValidObjectId(req.user.userId)) {
+      return res.status(401).json({ success: false, message: "Invalid Sales Executive session." });
+    }
+    const filter = { _id: id };
+    if (req.user.role === "SALES_EXECUTIVE") filter.salesExecutive = req.user.userId;
+    const registration = await PainterRegistration.findOne(filter)
       .populate("salesExecutive", "name userId email mobile")
       .populate("reviewedBy", "name userId")
       .populate("painterUser", "name userId status");
@@ -303,25 +344,6 @@ exports.getPainterRegistrationById = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "Painter registration not found.",
-      });
-    }
-
-    if (
-      req.user.role === "SALES_EXECUTIVE" &&
-      registration.salesExecutive._id.toString() !== req.user.userId
-    ) {
-      return res.status(403).json({
-        success: false,
-        message: "You cannot access this registration.",
-      });
-    }
-
-    if (
-      !["SALES_EXECUTIVE", "SUPER_ADMIN"].includes(req.user.role)
-    ) {
-      return res.status(403).json({
-        success: false,
-        message: "You are not authorized to view this registration.",
       });
     }
 
@@ -390,6 +412,10 @@ exports.reviewPainterRegistration = async (req, res) => {
         success: false,
         message: "This registration has already been finalized.",
       });
+    }
+
+    if (registration.status === "CORRECTION_REQUIRED" && ["KYC_VERIFIED", "APPROVED"].includes(status)) {
+      return res.status(409).json({ success: false, message: "Registration must be resubmitted before KYC verification." });
     }
 
     if (status === "APPROVED" && registration.status !== "KYC_VERIFIED") {
@@ -485,7 +511,7 @@ exports.reviewPainterRegistration = async (req, res) => {
           email: registration.email || painterUser.email,
           profileImage: registration.profilePhoto,
           city: registration.city,
-          serviceableArea: registration.address,
+          serviceableArea: registration.serviceableArea,
           kycStatus:
             status === "APPROVED" ? "Verified" : "Pending",
         },
@@ -514,6 +540,28 @@ exports.reviewPainterRegistration = async (req, res) => {
 
       if (painterUser) {
         if (status === "KYC_VERIFIED") {
+          const accountEmail = registration.email || `painter.${registration.mobile}@accounts.invalid`;
+          const duplicate = await User.findOne({
+            _id: { $ne: painterUser._id },
+            $or: [{ mobile: registration.mobile }, { email: accountEmail }],
+          });
+          if (duplicate) {
+            return res.status(409).json({ success: false, message: "A user with this email or mobile already exists." });
+          }
+          painterUser.name = registration.name;
+          painterUser.mobile = registration.mobile;
+          painterUser.email = accountEmail;
+          painterUser.profilePicture = registration.profilePhoto;
+          painterUser.address = registration.address;
+          painterUser.city = registration.city;
+          painterUser.kyc = {
+            ...(painterUser.kyc?.toObject ? painterUser.kyc.toObject() : painterUser.kyc),
+            aadhaarImage: registration.aadhaar,
+            panImage: registration.panCard,
+            bankAccountNumber: registration.bankAccountNumber,
+            ifscCode: registration.ifscCode,
+            cancelledChequeImage: registration.cancelledCheque || registration.passbook,
+          };
           painterUser.status = "ACTIVE";
           painterUser.kycStatus = "PENDING";
         } else if (status === "APPROVED") {
@@ -531,6 +579,14 @@ exports.reviewPainterRegistration = async (req, res) => {
         await PainterProfile.findOneAndUpdate(
           { painterId: painterUser._id },
           {
+            ...(status === "KYC_VERIFIED" ? {
+              name: registration.name,
+              mobile: registration.mobile,
+              email: painterUser.email,
+              profileImage: registration.profilePhoto,
+              city: registration.city,
+              serviceableArea: registration.serviceableArea,
+            } : {}),
             kycStatus:
               status === "APPROVED"
                 ? "Verified"
@@ -543,6 +599,11 @@ exports.reviewPainterRegistration = async (req, res) => {
         await PainterBankDetails.findOneAndUpdate(
           { painterId: painterUser._id },
           {
+            ...(status === "KYC_VERIFIED" ? {
+              accountHolder: registration.name,
+              accountNumber: registration.bankAccountNumber,
+              ifsc: registration.ifscCode,
+            } : {}),
             verificationStatus:
               status === "APPROVED"
                 ? "Verified"

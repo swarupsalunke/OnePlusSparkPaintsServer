@@ -1,18 +1,70 @@
 const SalesExecutiveAttendance = require("../../models/salesExecutive/SalesExecutiveAttendance");
 
-const getTodayDate = () => {
-  return new Date().toISOString().split("T")[0];
+const ATTENDANCE_TIME_ZONE = "Asia/Kolkata";
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const VALID_STATUSES = ["CHECKED_IN", "CHECKED_OUT"];
+
+const getTodayDate = (date = new Date()) => {
+  const dateParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: ATTENDANCE_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const parts = Object.fromEntries(dateParts.map(({ type, value }) => [type, value]));
+
+  return `${parts.year}-${parts.month}-${parts.day}`;
+};
+
+const parseCoordinates = ({ latitude, longitude }) => {
+  if (
+    !["number", "string"].includes(typeof latitude) ||
+    !["number", "string"].includes(typeof longitude) ||
+    (typeof latitude === "string" && !latitude.trim()) ||
+    (typeof longitude === "string" && !longitude.trim())
+  ) {
+    return null;
+  }
+
+  const parsedLatitude = Number(latitude);
+  const parsedLongitude = Number(longitude);
+
+  if (
+    !Number.isFinite(parsedLatitude) ||
+    !Number.isFinite(parsedLongitude) ||
+    parsedLatitude < -90 ||
+    parsedLatitude > 90 ||
+    parsedLongitude < -180 ||
+    parsedLongitude > 180
+  ) {
+    return null;
+  }
+
+  return { latitude: parsedLatitude, longitude: parsedLongitude };
+};
+
+const isValidDate = (value) => {
+  if (typeof value !== "string" || !DATE_PATTERN.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
 };
 
 const checkIn = async (req, res) => {
   try {
     const salesExecutiveId = req.user.userId;
     const { latitude, longitude, remarks } = req.body;
+    const coordinates = parseCoordinates({ latitude, longitude });
 
-    if (latitude === undefined || longitude === undefined) {
+    if (!coordinates) {
       return res.status(400).json({
         success: false,
-        message: "GPS location is mandatory for check-in",
+        message: "A valid GPS location is mandatory for check-in",
       });
     }
 
@@ -38,19 +90,36 @@ const checkIn = async (req, res) => {
     }
 
     const selfiePath = req.file.path;
+    if (!selfiePath) {
+      return res.status(400).json({
+        success: false,
+        message: "Selfie upload failed; please try again",
+      });
+    }
 
-    const attendance = await SalesExecutiveAttendance.create({
-      salesExecutive: salesExecutiveId,
-      date: today,
-      checkIn: {
-        timestamp: new Date(),
-        latitude,
-        longitude,
-        selfie: selfiePath,
-        remarks: remarks || "",
-      },
-      status: "CHECKED_IN",
-    });
+    let attendance;
+    try {
+      attendance = await SalesExecutiveAttendance.create({
+        salesExecutive: salesExecutiveId,
+        date: today,
+        checkIn: {
+          timestamp: new Date(),
+          ...coordinates,
+          selfie: selfiePath,
+          remarks: typeof remarks === "string" ? remarks.trim() : "",
+        },
+        status: "CHECKED_IN",
+      });
+    } catch (error) {
+      if (error.code === 11000) {
+        return res.status(409).json({
+          success: false,
+          message: "Check-in already completed for today",
+        });
+      }
+
+      throw error;
+    }
 
     return res.status(201).json({
       success: true,
@@ -72,6 +141,7 @@ const checkOut = async (req, res) => {
   try {
     const salesExecutiveId = req.user.userId;
     const { latitude, longitude } = req.body;
+    const coordinates = parseCoordinates({ latitude, longitude });
 
     const today = getTodayDate();
 
@@ -94,17 +164,16 @@ const checkOut = async (req, res) => {
       });
     }
 
-    if (latitude === undefined || longitude === undefined) {
+    if (!coordinates) {
       return res.status(400).json({
         success: false,
-        message: "GPS location is mandatory for check-out",
+        message: "A valid GPS location is mandatory for check-out",
       });
     }
 
     attendance.checkOut = {
       timestamp: new Date(),
-      latitude,
-      longitude,
+      ...coordinates,
     };
 
     attendance.status = "CHECKED_OUT";
@@ -131,11 +200,12 @@ const updateLiveLocation = async (req, res) => {
   try {
     const salesExecutiveId = req.user.userId;
     const { latitude, longitude } = req.body;
+    const coordinates = parseCoordinates({ latitude, longitude });
 
-    if (latitude === undefined || longitude === undefined) {
+    if (!coordinates) {
       return res.status(400).json({
         success: false,
-        message: "GPS location is required",
+        message: "A valid GPS location is required",
       });
     }
 
@@ -155,8 +225,7 @@ const updateLiveLocation = async (req, res) => {
     }
 
     attendance.liveLocation = {
-      latitude,
-      longitude,
+      ...coordinates,
       updatedAt: new Date(),
     };
 
@@ -181,10 +250,48 @@ const updateLiveLocation = async (req, res) => {
 const getAttendanceHistory = async (req, res) => {
   try {
     const salesExecutiveId = req.user.userId;
+    const { startDate, endDate, status } = req.query;
+    const filter = { salesExecutive: salesExecutiveId };
 
-    const attendance = await SalesExecutiveAttendance.find({
-      salesExecutive: salesExecutiveId,
-    }).sort({ date: -1 });
+    if (startDate && !isValidDate(startDate)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid start date; use YYYY-MM-DD",
+      });
+    }
+
+    if (endDate && !isValidDate(endDate)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid end date; use YYYY-MM-DD",
+      });
+    }
+
+    if (startDate && endDate && startDate > endDate) {
+      return res.status(400).json({
+        success: false,
+        message: "Start date must be on or before end date",
+      });
+    }
+
+    if (status && !VALID_STATUSES.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid attendance status",
+      });
+    }
+
+    if (startDate || endDate) {
+      filter.date = {};
+      if (startDate) filter.date.$gte = startDate;
+      if (endDate) filter.date.$lte = endDate;
+    }
+    if (status) filter.status = status;
+
+    const attendance = await SalesExecutiveAttendance.find(filter).sort({
+      date: -1,
+      "checkIn.timestamp": -1,
+    });
 
     return res.status(200).json({
       success: true,
@@ -233,4 +340,5 @@ module.exports = {
   updateLiveLocation,
   getAttendanceHistory,
   getTodayAttendance,
+  getTodayDate,
 };

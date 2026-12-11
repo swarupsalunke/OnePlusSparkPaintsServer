@@ -53,6 +53,21 @@ const createDealerRegistration = async (req, res) => {
       });
     }
 
+    let existing;
+    if (req.params?.id) {
+      if (!mongoose.isValidObjectId(req.params.id)) {
+        return res.status(400).json({ success: false, message: "Invalid registration ID" });
+      }
+      existing = await DealerRegistration.findOne({
+        _id: req.params.id,
+        salesExecutive: salesExecutive._id,
+      });
+      if (!existing) return res.status(404).json({ success: false, message: "Dealer registration not found" });
+      if (existing.status !== "CORRECTION_REQUIRED") {
+        return res.status(409).json({ success: false, message: "Only registrations requiring correction can be resubmitted" });
+      }
+    }
+
     const {
       dealerName,
       businessName,
@@ -102,6 +117,15 @@ const createDealerRegistration = async (req, res) => {
     const normalizedMobile = String(mobile).trim();
     const normalizedGST = String(gstNumber || "").trim().toUpperCase();
     const normalizedPAN = String(panNumber || "").trim().toUpperCase();
+    if (!/^\d{10}$/.test(normalizedMobile) || !/^\d{6}$/.test(String(pinCode).trim())) {
+      return res.status(400).json({
+        success: false,
+        message: "Enter a valid 10-digit mobile number and 6-digit PIN code",
+      });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ success: false, message: "Enter a valid email address" });
+    }
 
     // Prevent duplicate dealer accounts or registrations.
     const existingUser = await User.findOne({
@@ -124,6 +148,7 @@ const createDealerRegistration = async (req, res) => {
         { mobile: normalizedMobile },
       ],
       status: { $ne: "REJECTED" },
+      ...(existing ? { _id: { $ne: existing._id } } : {}),
     });
 
     if (existingRegistration) {
@@ -166,12 +191,28 @@ const createDealerRegistration = async (req, res) => {
       };
     }
 
-    const documents = getRegistrationFiles(req.files);
+    const uploadedDocuments = getRegistrationFiles(req.files);
+    const documents = Object.fromEntries(
+      Object.entries(uploadedDocuments).map(([field, value]) => [field, value || existing?.[field] || ""])
+    );
+    const requiredDocuments = ["gstCertificate", "panCard", "aadhaar", "shopPhotograph", "cancelledCheque", "bankPassbook"];
+    const missingDocuments = requiredDocuments.filter((field) => !documents[field]);
+    if (missingDocuments.length) {
+      return res.status(400).json({ success: false, message: "Required KYC documents are missing", missingDocuments });
+    }
+    if (googleMapLocation) {
+      let location;
+      try {
+        location = new URL(String(googleMapLocation).trim());
+      } catch {
+        return res.status(400).json({ success: false, message: "Enter a valid map URL" });
+      }
+      if (!["http:", "https:"].includes(location.protocol)) {
+        return res.status(400).json({ success: false, message: "Map URL must use HTTP or HTTPS" });
+      }
+    }
 
-    const registration = await DealerRegistration.create({
-      registrationId: generateRegistrationId(),
-      salesExecutive: salesExecutive._id,
-
+    const details = {
       dealerName: String(dealerName).trim(),
       businessName: String(businessName).trim(),
       mobile: normalizedMobile,
@@ -193,11 +234,24 @@ const createDealerRegistration = async (req, res) => {
       googleMapLocation: String(googleMapLocation || "").trim(),
 
       status: "PENDING",
-    });
+    };
+    const registration = existing
+      ? await DealerRegistration.findOneAndUpdate(
+          { _id: existing._id, salesExecutive: salesExecutive._id, status: "CORRECTION_REQUIRED" },
+          { $set: { ...details, adminRemarks: "", reviewedBy: null, reviewedAt: null } },
+          { new: true, runValidators: true }
+        )
+      : await DealerRegistration.create({
+          registrationId: generateRegistrationId(),
+          salesExecutive: salesExecutive._id,
+          ...details,
+        });
 
-    return res.status(201).json({
+    if (!registration) return res.status(409).json({ success: false, message: "Registration status changed. Refresh and try again." });
+
+    return res.status(existing ? 200 : 201).json({
       success: true,
-      message: "Dealer registration submitted successfully",
+      message: existing ? "Dealer registration resubmitted successfully" : "Dealer registration submitted successfully",
       registration,
     });
   } catch (error) {
@@ -402,6 +456,10 @@ const reviewDealerRegistration = async (req, res) => {
         success: false,
         message: "Registration is already approved",
       });
+    }
+
+    if (registration.status === "CORRECTION_REQUIRED" && ["KYC_VERIFIED", "APPROVED"].includes(status)) {
+      return res.status(409).json({ success: false, message: "Registration must be resubmitted before KYC verification" });
     }
 
     // KYC must be verified before approval.
