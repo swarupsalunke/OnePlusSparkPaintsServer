@@ -12,6 +12,7 @@ const {
   getStoreOptions,
   getStoreIntegrations,
   downloadStoreDocument,
+  downloadUploadedStoreDocument,
   syncStoreTally,
 } = require("../../controllers/superadmin/storeController");
 
@@ -35,6 +36,7 @@ router.get("/options", getStoreOptions);
 router.get("/", getStores);
 router.post("/", createStore);
 router.post("/documents/upload", upload.single("file"), uploadStoreDocument);
+router.post("/documents/download", downloadUploadedStoreDocument);
 router.get("/:id/documents/:documentId/download", downloadStoreDocument);
 router.get("/:id", getStoreById);
 router.put("/:id", updateStore);

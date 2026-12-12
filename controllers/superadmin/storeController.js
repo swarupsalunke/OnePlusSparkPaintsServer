@@ -460,6 +460,29 @@ const applyCashierAssignment = (store, resolved, requiresHandoverVerification) =
 const pickStoreFields = (body) =>
   Object.fromEntries(storeFields.filter((field) => body[field] !== undefined).map((field) => [field, body[field]]));
 
+const sendStoreDocumentDownload = (res, download, name) => {
+  const fileName = String(name || "store-document")
+    .replace(/[\\/\r\n"]/g, "_")
+    .trim() || "store-document";
+  res.attachment(fileName);
+  res.set("Content-Type", "application/octet-stream");
+  res.set("X-Content-Type-Options", "nosniff");
+  download.data.on("error", (error) => {
+    console.error("Store document download stream error:", error.message);
+    if (res.headersSent) res.destroy(error);
+    else res.status(502).json({ success: false, message: "Failed to download store document" });
+  });
+  return download.data.pipe(res);
+};
+
+const fetchStoreDocumentDownload = (url) =>
+  axios.get(url, {
+    responseType: "stream",
+    timeout: 30000,
+    maxRedirects: 0,
+    validateStatus: (status) => status === 200,
+  });
+
 exports.uploadStoreDocument = async (req, res) => {
   try {
     if (!req.file) {
@@ -500,28 +523,41 @@ exports.downloadStoreDocument = async (req, res) => {
     if (documentUrl.protocol !== "https:" || documentUrl.hostname !== "res.cloudinary.com") {
       return res.status(502).json({ success: false, message: "Store document URL is not supported" });
     }
-    const download = await axios.get(documentUrl.toString(), {
-      responseType: "stream",
-      timeout: 30000,
-      maxRedirects: 0,
-      validateStatus: (status) => status === 200,
-    });
-    const fileName = String(document.name || "store-document")
-      .replace(/[\\/\r\n"]/g, "_")
-      .trim() || "store-document";
-    res.attachment(fileName);
-    res.set("Content-Type", "application/octet-stream");
-    res.set("X-Content-Type-Options", "nosniff");
-    download.data.on("error", (error) => {
-      console.error("Store document download stream error:", error.message);
-      if (res.headersSent) res.destroy(error);
-      else res.status(502).json({ success: false, message: "Failed to download store document" });
-    });
-    return download.data.pipe(res);
+    const download = await fetchStoreDocumentDownload(documentUrl.toString());
+    return sendStoreDocumentDownload(res, download, document.name);
   } catch (error) {
     console.error("Store document download error:", error.message);
     if (res.headersSent) return res.destroy(error);
     return res.status(502).json({ success: false, message: "Failed to download store document" });
+  }
+};
+
+exports.downloadUploadedStoreDocument = async (req, res) => {
+  if (typeof req.body?.url !== "string" || !req.body.url.trim() ||
+      typeof req.body?.name !== "string" || !req.body.name.trim()) {
+    return res.status(400).json({ success: false, message: "Document URL and name are required" });
+  }
+  let documentUrl;
+  try {
+    documentUrl = new URL(req.body.url);
+  } catch {
+    return res.status(400).json({ success: false, message: "Uploaded store document URL is invalid" });
+  }
+  if (documentUrl.protocol !== "https:" ||
+      documentUrl.hostname !== "res.cloudinary.com" ||
+      documentUrl.port ||
+      documentUrl.username ||
+      documentUrl.password ||
+      !documentUrl.pathname.includes("/stores/documents/")) {
+    return res.status(400).json({ success: false, message: "Uploaded store document URL is not supported" });
+  }
+  try {
+    const download = await fetchStoreDocumentDownload(documentUrl.toString());
+    return sendStoreDocumentDownload(res, download, req.body.name);
+  } catch (error) {
+    console.error("Uploaded store document download error:", error.message);
+    if (res.headersSent) return res.destroy(error);
+    return res.status(502).json({ success: false, message: "Failed to download uploaded store document" });
   }
 };
 
