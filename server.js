@@ -17,6 +17,9 @@ const dashboardRoutes = require("./routes/superadmin/dashboardRoutes");
 const productRoutes = require("./routes/superadmin/productRoutes");
 const priceRoutes = require("./routes/superadmin/priceRoutes");
 const dailyCashReportRoutes = require("./routes/superadmin/dailyCashReportRoutes");
+const storeRoutes = require("./routes/superadmin/storeRoutes");
+const companyBankAccountRoutes = require("./routes/superadmin/companyBankAccountRoutes");
+const { startStoreTallySync } = require("./services/storeTallySyncService");
 const orderRoutes = require("./routes/superadmin/orderRoutes");
 const leadRoutes = require("./routes/superadmin/leadRoutes");
 const qrRoutes = require("./routes/superadmin/qrRoutes");
@@ -308,6 +311,8 @@ app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/products", productRoutes);
 app.use("/api/prices", priceRoutes);
 app.use("/api/daily-cash-reports", dailyCashReportRoutes);
+app.use("/api/stores", storeRoutes);
+app.use("/api/bank-accounts", companyBankAccountRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/purchase-orders", require("./routes/superadmin/purchaseOrderRoutes"));
 app.use("/api/leads", leadRoutes);
@@ -461,4 +466,5 @@ server.listen(PORT, "0.0.0.0", () => {
 
   startBirthdayReminderService();
   startUserInactivityService();
+  startStoreTallySync();
 });
