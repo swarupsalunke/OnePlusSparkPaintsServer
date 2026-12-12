@@ -21,6 +21,8 @@ const storeFields = [
   "openingDate",
   "openingTime",
   "closingTime",
+  "openingPhoto",
+  "closingPhoto",
   "weeklyHoliday",
   "status",
   "erpIntegrationEnabled",
@@ -105,9 +107,15 @@ const resolveEmployeeAssignments = async (rows = [], existingEmployeeIds = []) =
     const incentivePercent = row.incentivePercent === undefined || row.incentivePercent === ""
       ? 0
       : Number(row.incentivePercent);
+    const joiningDate = row.joiningDate
+      ? new Date(row.joiningDate)
+      : employee.joiningDate || null;
+    const assignmentDate = row.assignmentDate ? new Date(row.assignmentDate) : new Date();
     if (!Number.isFinite(monthlySalary) || monthlySalary < 0 ||
-        !Number.isFinite(incentivePercent) || incentivePercent < 0) {
-      throw new Error(`Enter valid salary and incentive values for ${employee.name}`);
+        !Number.isFinite(incentivePercent) || incentivePercent < 0 ||
+        (row.joiningDate && Number.isNaN(joiningDate.getTime())) ||
+        Number.isNaN(assignmentDate.getTime())) {
+      throw new Error(`Enter valid salary, incentive, joining date and assignment date values for ${employee.name}`);
     }
     return {
       employee: employee._id,
@@ -117,8 +125,8 @@ const resolveEmployeeAssignments = async (rows = [], existingEmployeeIds = []) =
       designation: row.designation || employee.designation || "",
       monthlySalary,
       incentivePercent,
-      joiningDate: employee.joiningDate || null,
-      assignmentDate: row.assignmentDate || new Date(),
+      joiningDate,
+      assignmentDate,
       employmentStatus: row.employmentStatus || employee.status,
       incentivePolicy: {
         ...(row.incentivePolicy || {}),
@@ -359,6 +367,7 @@ const recordEmployeeTransfers = async (sourceStores, employeeIds, targetStoreNam
         monthlySalary: assignment.monthlySalary,
         incentivePercent: assignment.incentivePercent,
         employmentStatus: assignment.employmentStatus,
+        joiningDate: assignment.joiningDate,
       });
     });
     source.employeeAssignmentDetails = source.employeeAssignmentDetails.filter(
@@ -389,6 +398,7 @@ const applyEmployeeAssignments = async (store, assignments) => {
         monthlySalary: previous.monthlySalary,
         incentivePercent: previous.incentivePercent,
         employmentStatus: previous.employmentStatus,
+        joiningDate: previous.joiningDate,
       });
     }
   });
@@ -400,6 +410,7 @@ const applyEmployeeAssignments = async (store, assignments) => {
       Number(previous.incentivePercent) !== Number(assignment.incentivePercent) ||
       previous.employmentStatus !== assignment.employmentStatus ||
       previous.designation !== assignment.designation ||
+      new Date(previous.joiningDate || 0).getTime() !== new Date(assignment.joiningDate || 0).getTime() ||
       new Date(previous.assignmentDate).getTime() !== new Date(assignment.assignmentDate).getTime();
     if (changed) {
       store.employeeAssignmentHistory.push({
@@ -412,6 +423,7 @@ const applyEmployeeAssignments = async (store, assignments) => {
         monthlySalary: assignment.monthlySalary,
         incentivePercent: assignment.incentivePercent,
         employmentStatus: assignment.employmentStatus,
+        joiningDate: assignment.joiningDate,
       });
       await syncEmployeeSalary(assignment);
     }

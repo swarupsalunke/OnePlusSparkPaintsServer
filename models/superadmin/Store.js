@@ -84,6 +84,7 @@ const employeeAssignmentHistorySchema = new mongoose.Schema(
     targetStore: { type: String, default: "" },
     monthlySalary: { type: Number, min: 0, default: 0 },
     incentivePercent: { type: Number, min: 0, default: 0 },
+    joiningDate: { type: Date, default: null },
     employmentStatus: { type: String, default: "ACTIVE" },
   },
   { timestamps: true }
@@ -129,6 +130,16 @@ const bankAccountSchema = new mongoose.Schema(
   { _id: true }
 );
 
+const storePhotoSchema = new mongoose.Schema(
+  {
+    name: { type: String, trim: true, default: "" },
+    url: { type: String, trim: true, default: "" },
+    publicId: { type: String, trim: true, default: "" },
+    uploadedAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
 const storeSchema = new mongoose.Schema(
   {
     storeId: { type: String, required: true, unique: true, immutable: true },
@@ -145,6 +156,8 @@ const storeSchema = new mongoose.Schema(
     openingDate: { type: Date, default: null },
     openingTime: { type: String, required: true },
     closingTime: { type: String, required: true },
+    openingPhoto: { type: storePhotoSchema, default: null },
+    closingPhoto: { type: storePhotoSchema, default: null },
     weeklyHoliday: { type: String, default: "NONE" },
     status: { type: String, enum: ["ACTIVE", "INACTIVE"], default: "ACTIVE" },
     erpIntegrationEnabled: { type: Boolean, default: true },
