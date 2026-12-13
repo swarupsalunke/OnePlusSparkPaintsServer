@@ -21,6 +21,26 @@ const publicAccount = (account) => ({
   createdAt: account.createdAt,
 });
 
+const validateAccountDetails = (body, requireAccountNumber) => {
+  const accountNumber = String(body.accountNumber || "").replace(/\s/g, "");
+  const details = {
+    accountHolderName: String(body.accountHolderName || "").trim(),
+    bankName: String(body.bankName || "").trim(),
+    branchName: String(body.branchName || "").trim(),
+    ifscCode: String(body.ifscCode || "").trim().toUpperCase(),
+    upiId: String(body.upiId || "").trim(),
+    merchantQrPosId: String(body.merchantQrPosId || "").trim(),
+    accountType: body.accountType || "CURRENT",
+  };
+  if (!details.accountHolderName || !details.bankName || !details.branchName ||
+      !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(details.ifscCode) ||
+      ((requireAccountNumber || accountNumber) && !/^\d{9,18}$/.test(accountNumber)) ||
+      !["CURRENT", "SAVINGS", "CASH_CREDIT", "OTHER"].includes(details.accountType)) {
+    throw new Error("Enter a valid account holder, bank, branch, IFSC, account type and 9–18 digit account number");
+  }
+  return { details, accountNumber };
+};
+
 exports.getCompanyBankAccounts = async (_req, res) => {
   try {
     const accounts = await CompanyBankAccount.find().sort({ createdAt: -1 });
@@ -44,19 +64,13 @@ exports.getApprovedCompanyBankAccounts = async (_req, res) => {
 
 exports.createCompanyBankAccount = async (req, res) => {
   try {
-    const accountNumber = String(req.body.accountNumber || "").replace(/\s/g, "");
-    if (
-      !req.body.accountHolderName ||
-      !req.body.bankName ||
-      !req.body.branchName ||
-      !/^[A-Z]{4}0[A-Z0-9]{6}$/i.test(String(req.body.ifscCode || "").trim()) ||
-      !/^\d{9,18}$/.test(accountNumber)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Account holder, bank, branch, IFSC and a valid account number are required",
-      });
+    let validated;
+    try {
+      validated = validateAccountDetails(req.body, true);
+    } catch (error) {
+      return res.status(400).json({ success: false, message: error.message });
     }
+    const { details, accountNumber } = validated;
 
     const encryptedAccount = encryptAccountNumber(accountNumber);
     const duplicate = await CompanyBankAccount.findOne({
@@ -67,18 +81,12 @@ exports.createCompanyBankAccount = async (req, res) => {
     }
 
     const account = await CompanyBankAccount.create({
-      accountHolderName: req.body.accountHolderName,
-      bankName: req.body.bankName,
-      branchName: req.body.branchName,
+      ...details,
       accountNumberEncrypted: encryptedAccount.encrypted,
       encryptionIv: encryptedAccount.iv,
       encryptionAuthTag: encryptedAccount.authTag,
       accountNumberHash: encryptedAccount.hash,
       accountNumberLast4: accountNumber.slice(-4),
-      ifscCode: req.body.ifscCode,
-      upiId: req.body.upiId || "",
-      merchantQrPosId: req.body.merchantQrPosId || "",
-      accountType: req.body.accountType || "CURRENT",
       approved: false,
       createdBy: req.user.userId,
     });
@@ -96,6 +104,64 @@ exports.createCompanyBankAccount = async (req, res) => {
     return res.status(status).json({
       success: false,
       message: status === 503 ? error.message : "Failed to save bank account",
+    });
+  }
+};
+
+exports.updateCompanyBankAccount = async (req, res) => {
+  try {
+    let validated;
+    try {
+      validated = validateAccountDetails(req.body, false);
+    } catch (error) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+    const { details, accountNumber } = validated;
+    const account = await CompanyBankAccount.findById(req.params.id).select("+accountNumberHash");
+    if (!account) return res.status(404).json({ success: false, message: "Bank account not found" });
+    let encryptedAccount;
+    if (accountNumber) {
+      encryptedAccount = encryptAccountNumber(accountNumber);
+      if (encryptedAccount.hash !== account.accountNumberHash) {
+        const duplicate = await CompanyBankAccount.findOne({
+          accountNumberHash: encryptedAccount.hash,
+          _id: { $ne: account._id },
+        }).select("+accountNumberHash");
+        if (duplicate) return res.status(409).json({ success: false, message: "This company bank account already exists" });
+      } else {
+        encryptedAccount = null;
+      }
+    }
+    const changed = Boolean(encryptedAccount) ||
+      Object.entries(details).some(([field, value]) => account[field] !== value);
+    if (changed) {
+      Object.assign(account, details);
+      if (encryptedAccount) {
+        account.accountNumberEncrypted = encryptedAccount.encrypted;
+        account.encryptionIv = encryptedAccount.iv;
+        account.encryptionAuthTag = encryptedAccount.authTag;
+        account.accountNumberHash = encryptedAccount.hash;
+        account.accountNumberLast4 = accountNumber.slice(-4);
+      }
+      account.approved = false;
+      account.approvedBy = null;
+      account.approvedAt = null;
+      await account.save();
+    }
+    return res.status(200).json({
+      success: true,
+      message: changed ? "Bank account updated and requires approval" : "Bank account unchanged",
+      account: publicAccount(account),
+    });
+  } catch (error) {
+    console.error("Update company bank account error:", error.message);
+    if (error.code === 11000) {
+      return res.status(409).json({ success: false, message: "This company bank account already exists" });
+    }
+    const status = error.message.includes("BANK_MASTER_ENCRYPTION_KEY") ? 503 : 500;
+    return res.status(status).json({
+      success: false,
+      message: status === 503 ? error.message : "Failed to update bank account",
     });
   }
 };

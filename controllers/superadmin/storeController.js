@@ -580,7 +580,14 @@ exports.getStoreIntegrations = async (_req, res) => {
         ],
       })
     ).sort({ storeName: 1 });
-    return res.status(200).json({ success: true, stores });
+    const integratedStores = stores.map((store) => {
+      const result = store.toObject();
+      result.bankAccounts = result.bankAccounts.filter((assignment) =>
+        assignment.bankMasterAccount?.approved && assignment.bankMasterAccount?.isActive
+      );
+      return result;
+    });
+    return res.status(200).json({ success: true, stores: integratedStores });
   } catch (error) {
     console.error("Get store integrations error:", error);
     return res.status(500).json({ success: false, message: "Failed to fetch integrated store data" });

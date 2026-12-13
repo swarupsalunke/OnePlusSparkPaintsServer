@@ -5,6 +5,7 @@ const {
   getCompanyBankAccounts,
   getApprovedCompanyBankAccounts,
   createCompanyBankAccount,
+  updateCompanyBankAccount,
   approveCompanyBankAccount,
   updateCompanyBankAccountStatus,
   getFullCompanyBankAccount,
@@ -18,6 +19,7 @@ router.use(authMiddleware);
 router.get("/approved", storeManagers, getApprovedCompanyBankAccounts);
 router.get("/", adminOnly, getCompanyBankAccounts);
 router.post("/", adminOnly, createCompanyBankAccount);
+router.put("/:id", adminOnly, updateCompanyBankAccount);
 router.patch("/:id/approve", adminOnly, approveCompanyBankAccount);
 router.patch("/:id/status", adminOnly, updateCompanyBankAccountStatus);
 router.get("/:id/full", adminOnly, getFullCompanyBankAccount);

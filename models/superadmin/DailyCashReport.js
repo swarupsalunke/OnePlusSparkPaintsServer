@@ -17,6 +17,16 @@ const dailyCashReportSchema = new mongoose.Schema(
       default: null,
     },
     cashierName: { type: String, required: true, trim: true },
+    openingPhoto: {
+      fileName: { type: String, trim: true },
+      fileUrl: { type: String, trim: true },
+      publicId: { type: String, trim: true },
+    },
+    closingPhoto: {
+      fileName: { type: String, trim: true },
+      fileUrl: { type: String, trim: true },
+      publicId: { type: String, trim: true },
+    },
 
     status: {
       type: String,

@@ -13,6 +13,8 @@ const uploadDailyCashReportFile = async (req, res) => {
       "expense-bill",
       "purchase-bill",
       "supporting-document",
+      "opening-photo",
+      "closing-photo",
     ];
 
     const category = String(req.body.category || "").toLowerCase();
@@ -21,6 +23,14 @@ const uploadDailyCashReportFile = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Invalid document category",
+      });
+    }
+
+    if (["opening-photo", "closing-photo"].includes(category) &&
+        !["image/jpeg", "image/png", "image/webp"].includes(req.file.mimetype)) {
+      return res.status(400).json({
+        success: false,
+        message: "Opening and closing photos must be JPG, PNG or WEBP images",
       });
     }
 

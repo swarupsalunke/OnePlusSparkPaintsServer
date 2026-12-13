@@ -9,6 +9,8 @@ const {
   buildStockSummaryRequest,
   parseClosingStockValue,
 } = require("../services/storeTallySyncService");
+const Store = require("../models/superadmin/Store");
+const { getStoreIntegrations } = require("../controllers/superadmin/storeController");
 
 const withEncryptionKey = (t) => {
   const previousKey = process.env.BANK_MASTER_ENCRYPTION_KEY;
@@ -46,4 +48,31 @@ test("builds an escaped Tally request and parses only a stock summary total", ()
   assert.equal(parseClosingStockValue("<ENVELOPE><STATUS>1</STATUS><DSPCLTOTVALUE>-850000.00</DSPCLTOTVALUE></ENVELOPE>"), -850000);
   assert.equal(parseClosingStockValue("<ENVELOPE><STATUS>1</STATUS><DSPCLTOTALVALUE>(1,234.50)</DSPCLTOTALVALUE></ENVELOPE>"), -1234.5);
   assert.throws(() => parseClosingStockValue("<ENVELOPE><STATUS>1</STATUS><OTHER>850000</OTHER></ENVELOPE>"));
+});
+
+test("store integrations expose only approved active bank assignments", async (t) => {
+  const query = {
+    populate() { return this; },
+    async sort() {
+      return [{
+        toObject: () => ({
+          bankAccounts: [
+            { bankMasterAccount: { approved: true, isActive: true } },
+            { bankMasterAccount: { approved: false, isActive: true } },
+            { bankMasterAccount: { approved: true, isActive: false } },
+            { bankMasterAccount: null },
+          ],
+        }),
+      }];
+    },
+  };
+  t.mock.method(Store, "find", () => query);
+  const res = {
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  await getStoreIntegrations({}, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.stores[0].bankAccounts.length, 1);
+  assert.equal(res.body.stores[0].bankAccounts[0].bankMasterAccount.approved, true);
 });
