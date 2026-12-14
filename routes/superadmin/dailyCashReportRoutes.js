@@ -7,6 +7,9 @@ const dailyCashReportUpload = require("../../middleware/dailyCashReportUpload");
 const {
   uploadDailyCashReportFile,
 } = require("../../controllers/superadmin/dailyCashReportUploadController");
+const {
+  getCentralizedOperationsDashboard,
+} = require("../../controllers/superadmin/dailyOperationsDashboardController");
 
 const {
   createDailyCashReport,
@@ -53,6 +56,13 @@ router.get(
     "ACCOUNTANT"
   ),
   getDailyCashReportOptions
+);
+
+router.get(
+  "/dashboard",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR"),
+  getCentralizedOperationsDashboard
 );
 
 router.get(
