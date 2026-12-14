@@ -6,6 +6,7 @@ const EmployeeSalary = require("../../models/superadmin/employeeSalaryModel");
 const CompanyBankAccount = require("../../models/superadmin/CompanyBankAccount");
 const Store = require("../../models/superadmin/Store");
 const StoreCounter = require("../../models/superadmin/StoreCounter");
+const User = require("../../models/superadmin/User");
 const { syncStoreTally } = require("../../services/storeTallySyncService");
 const { encryptAccountNumber } = require("../../utils/secureBankDetails");
 
@@ -32,6 +33,14 @@ const storeFields = [
   "financialSettings",
   "bankAccounts",
   "bankDetails",
+];
+const managerUserRoles = [
+  "STORE_MANAGER",
+  "SALES_MANAGER",
+  "PRODUCTION_MANAGER",
+  "ACCOUNT_MANAGER",
+  "MARKETING_MANAGER",
+  "MANAGER",
 ];
 
 const nextStoreNumbers = async () => {
@@ -61,9 +70,17 @@ const getActiveEmployees = async (ids) => {
 
 const getStoreOptions = async (_req, res) => {
   try {
-    const employees = await Employee.find({ status: "ACTIVE" })
-      .select("employeeId name mobile email designation joiningDate status")
-      .sort({ name: 1 });
+    const [employees, managers] = await Promise.all([
+      Employee.find({ status: "ACTIVE" })
+        .select("employeeId name mobile email designation joiningDate status")
+        .sort({ name: 1 }),
+      User.find({
+        status: "ACTIVE",
+        role: { $in: managerUserRoles },
+      })
+        .select("userId name email mobile role department designation status")
+        .sort({ name: 1 }),
+    ]);
     const salaries = await EmployeeSalary.find({
       employee: { $in: employees.map((employee) => employee._id) },
     }).select("employee basicSalary");
@@ -76,6 +93,7 @@ const getStoreOptions = async (_req, res) => {
         ...employee.toObject(),
         monthlySalary: salaryByEmployee.get(String(employee._id)) || 0,
       })),
+      managers,
     });
   } catch (error) {
     console.error("Get store options error:", error);
@@ -314,12 +332,48 @@ const sanitizeStoreBankDetails = (details, storeName, currentDetails = []) => {
 exports.sanitizeStoreBankDetails = sanitizeStoreBankDetails;
 
 const managerDetails = async (input) => {
-  if (!input || !input.employee) return null;
+  if (!input || (!input.employee && !input.user)) return null;
   if (!input.effectiveDate || !Number.isFinite(Number(input.fixedMonthlySalary)) || Number(input.fixedMonthlySalary) < 0) {
     throw new Error("Manager assignment date and a valid fixed monthly salary are required");
   }
+  if (input.user) {
+    if (!mongoose.isValidObjectId(input.user)) {
+      throw new Error("Select a valid manager from User Management");
+    }
+    const user = await User.findOne({
+      _id: input.user,
+      status: "ACTIVE",
+      role: { $in: managerUserRoles },
+    }).select("_id userId name mobile email role department designation");
+    if (!user) throw new Error("Select an active manager account from User Management");
+    return {
+      user: user._id,
+      userId: user.userId || "",
+      role: user.role || "",
+      department: user.department || "",
+      employee: null,
+      employeeId: "",
+      name: user.name,
+      contactNumber: user.mobile || "",
+      email: user.email || "",
+      designation: user.designation || user.role || "",
+      effectiveDate: input.effectiveDate,
+      fixedMonthlySalary: Number(input.fixedMonthlySalary) || 0,
+      monthlySalesTarget: Number(input.monthlySalesTarget) || 0,
+      monthlyCollectionTarget: Number(input.monthlyCollectionTarget) || 0,
+      expenseApprovalLimit: Number(input.expenseApprovalLimit) || 0,
+      discountApprovalLimit: Number(input.discountApprovalLimit) || 0,
+      employmentStatus: input.employmentStatus || "ACTIVE",
+      incentivePolicy: input.incentivePolicy || {},
+      updatedAt: new Date(),
+    };
+  }
   const [employee] = await getActiveEmployees([input.employee]);
   return {
+    user: null,
+    userId: "",
+    role: "",
+    department: employee.department || "",
     employee: employee._id,
     employeeId: employee.employeeId || "",
     name: employee.name,
@@ -340,16 +394,22 @@ const managerDetails = async (input) => {
 
 const ensureManagerAssignmentAvailable = async (manager, storeId) => {
   if (!manager) return;
-  const conflict = await Store.findOne({
-    _id: { $ne: storeId || null },
-    $or: [
+  const assignmentFilters = [];
+  if (manager.user) assignmentFilters.push({ "managerAssignment.user": manager.user });
+  if (manager.employee) {
+    assignmentFilters.push(
       { "managerAssignment.employee": manager.employee },
       { employeeAssignments: manager.employee },
-      { "employeeAssignmentDetails.employee": manager.employee },
-    ],
+      { "employeeAssignmentDetails.employee": manager.employee }
+    );
+  }
+  if (!assignmentFilters.length) return;
+  const conflict = await Store.findOne({
+    _id: { $ne: storeId || null },
+    $or: assignmentFilters,
   }).select("storeName");
   if (conflict) {
-    throw new Error(`This employee is already a manager at ${conflict.storeName}. Close that assignment before transferring.`);
+    throw new Error(`This manager is already assigned to ${conflict.storeName}. Change that assignment before transferring.`);
   }
 };
 
@@ -361,7 +421,7 @@ const managerSnapshot = (assignment) => {
 };
 
 const syncManagerSalary = async (assignment) => {
-  if (!assignment) return;
+  if (!assignment?.employee) return;
   const salary = Number(assignment.fixedMonthlySalary);
   const currentSalary = await EmployeeSalary.findOne({ employee: assignment.employee });
   const allowances = currentSalary?.allowances || 0;
@@ -632,6 +692,7 @@ exports.downloadUploadedStoreDocument = async (req, res) => {
 
 const populateStoreForIntegration = (query) =>
   query
+    .populate("managerAssignment.user", "userId name designation mobile email role department status")
     .populate("managerAssignment.employee", "employeeId name designation mobile email status")
     .populate("cashierAssignment.primary", "employeeId name designation mobile status")
     .populate("cashierAssignment.alternate", "employeeId name designation mobile status")
@@ -666,6 +727,7 @@ exports.getStoreIntegrations = async (_req, res) => {
 exports.getStores = async (_req, res) => {
   try {
     const stores = await Store.find()
+      .populate("managerAssignment.user", "userId name designation mobile email role department status")
       .populate("managerAssignment.employee", "employeeId name designation mobile email status")
       .populate("cashier", "employeeId name designation mobile status")
       .populate("employeeAssignments", "employeeId name designation status")
@@ -689,6 +751,7 @@ exports.getStoreOptions = getStoreOptions;
 exports.getStoreById = async (req, res) => {
   try {
     const store = await Store.findById(req.params.id)
+      .populate("managerAssignment.user", "userId name designation mobile email role department status")
       .populate("managerAssignment.employee", "employeeId name designation mobile email status")
       .populate("cashier", "employeeId name designation mobile status")
       .populate("employeeAssignments", "employeeId name designation status")
@@ -699,6 +762,7 @@ exports.getStoreById = async (req, res) => {
       .populate("cashierAssignmentHistory.assignment.primary", "employeeId name")
       .populate("cashierAssignmentHistory.assignment.alternate", "employeeId name")
       .populate("bankAccounts.bankMasterAccount", "accountHolderName bankName branchName accountNumberLast4 ifscCode upiId merchantQrPosId accountType approved isActive")
+      .populate("managerAssignmentHistory.assignment.user", "userId name designation mobile email role department")
       .populate("managerAssignmentHistory.assignment.employee", "employeeId name designation mobile");
     if (!store) return res.status(404).json({ success: false, message: "Store not found" });
     return res.status(200).json({ success: true, store });

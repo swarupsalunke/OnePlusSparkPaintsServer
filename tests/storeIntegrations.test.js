@@ -10,7 +10,14 @@ const {
   parseClosingStockValue,
 } = require("../services/storeTallySyncService");
 const Store = require("../models/superadmin/Store");
-const { getStoreIntegrations } = require("../controllers/superadmin/storeController");
+const DailyCashReport = require("../models/superadmin/DailyCashReport");
+const Employee = require("../models/superadmin/employeeModel");
+const EmployeeSalary = require("../models/superadmin/employeeSalaryModel");
+const User = require("../models/superadmin/User");
+const {
+  getStoreIntegrations,
+  getStoreOptions,
+} = require("../controllers/superadmin/storeController");
 
 const withEncryptionKey = (t) => {
   const previousKey = process.env.BANK_MASTER_ENCRYPTION_KEY;
@@ -75,4 +82,46 @@ test("store integrations expose only approved active bank assignments", async (t
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.stores[0].bankAccounts.length, 1);
   assert.equal(res.body.stores[0].bankAccounts[0].bankMasterAccount.approved, true);
+});
+
+test("store options return active manager-role users with role and department", async (t) => {
+  const activeManager = {
+    _id: "manager-user-id",
+    userId: "USR001",
+    name: "Store Manager",
+    role: "STORE_MANAGER",
+    department: "Retail",
+  };
+  const query = (rows) => ({
+    select() { return this; },
+    sort() { return Promise.resolve(rows); },
+  });
+  let userFilter;
+  t.mock.method(Employee, "find", () => query([]));
+  t.mock.method(User, "find", (filter) => {
+    userFilter = filter;
+    return query([activeManager]);
+  });
+  t.mock.method(EmployeeSalary, "find", () => ({
+    select() { return Promise.resolve([]); },
+  }));
+  const res = {
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+
+  await getStoreOptions({}, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(userFilter.status, "ACTIVE");
+  assert.ok(userFilter.role.$in.includes("STORE_MANAGER"));
+  assert.deepEqual(res.body.managers, [activeManager]);
+  assert.equal(res.body.managers[0].department, "Retail");
+});
+
+test("store and daily-report schemas preserve User managers alongside legacy Employee references", () => {
+  const managerSchema = Store.schema.path("managerAssignment").schema;
+  assert.equal(managerSchema.path("user").options.ref, "User");
+  assert.equal(managerSchema.path("employee").options.ref, "Employee");
+  assert.equal(DailyCashReport.schema.path("storeManagerUserId").options.ref, "User");
 });

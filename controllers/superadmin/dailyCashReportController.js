@@ -290,9 +290,7 @@ const saveDailyCashReportSection = async (req, res) => {
 
     const report = await DailyCashReport.findById(id);
     if (!report) return res.status(404).json({ success: false, message: "Daily cash report not found" });
-    if (!["DRAFT", "REJECTED"].includes(report.status)) {
-      return res.status(403).json({ success: false, message: "Only draft or rejected reports can be edited" });
-    }
+    if (["APPROVED", "REJECTED"].includes(report.status)) report.status = "SUBMITTED";
 
     const sources = await getDailyCashReportSourceData(report.toObject());
     const sourceSnapshot = makeSectionSourceSnapshot(sectionKey, sources);
@@ -498,9 +496,6 @@ const submitDailyCashReport = async (req, res) => {
   try {
     const report = await DailyCashReport.findById(req.params.id);
     if (!report) return res.status(404).json({ success: false, message: "Daily cash report not found" });
-    if (!["DRAFT", "REJECTED"].includes(report.status)) {
-      return res.status(409).json({ success: false, message: "Only draft or rejected reports can be submitted" });
-    }
     const completeSections = new Set(
       (report.sectionProgress || []).filter((section) => section.status === "COMPLETE").map((section) => section.key)
     );
@@ -511,9 +506,6 @@ const submitDailyCashReport = async (req, res) => {
         message: "Complete all report sections before submission",
         pendingSections: pending,
       });
-    }
-    if (!["APPROVED", "NOT_REQUIRED"].includes(report.openingBalanceStatus)) {
-      return res.status(400).json({ success: false, message: "Opening cash balance must be approved first" });
     }
     const previousStatus = report.status;
     report.status = "SUBMITTED";
@@ -817,10 +809,10 @@ const calculateReportTotals = (data) => {
 };
 
 // ==========================================
-// GET PREVIOUS APPROVED CLOSING BALANCE
+// GET PREVIOUS SUBMITTED CLOSING BALANCE
 // ==========================================
 
-const getPreviousApprovedClosing = async ({
+const getPreviousSubmittedClosing = async ({
   reportDate,
   reportTime,
   branch,
@@ -829,17 +821,7 @@ const getPreviousApprovedClosing = async ({
   const previousReport = await DailyCashReport.findOne({
     branch,
     storeName,
-    status: "APPROVED",
-    $or: [
-      {
-        openingBalanceStatus: {
-          $in: ["APPROVED", "NOT_REQUIRED"],
-        },
-      },
-      {
-        openingBalanceStatus: { $exists: false },
-      },
-    ],
+    status: { $in: ["SUBMITTED", "APPROVED"] },
     $and: [
       {
         $or: [
@@ -898,7 +880,8 @@ const getDailyCashReportOptions = async (req, res) => {
     const [stores, cashiers, employees] =
       await Promise.all([
         Store.find({ status: "ACTIVE" })
-          .select("storeName storeCode city managerAssignment.name managerAssignment.employee managerAssignment.designation employeeAssignmentDetails.employee employeeAssignmentDetails.name employeeAssignmentDetails.designation employeeAssignmentDetails.employmentStatus cashierAssignment.primary cashierAssignment.alternate cashierAssignment.assignedShift cashierAssignment.dailyReportPermission financialSettings.dailyOpeningCash tallyIntegration.closingStockValue tallyIntegration.valuationDate tallyIntegration.godownLocation")
+          .select("storeName storeCode city managerAssignment.name managerAssignment.user managerAssignment.employee managerAssignment.designation employeeAssignmentDetails.employee employeeAssignmentDetails.name employeeAssignmentDetails.designation employeeAssignmentDetails.employmentStatus cashierAssignment.primary cashierAssignment.alternate cashierAssignment.assignedShift cashierAssignment.dailyReportPermission financialSettings.dailyOpeningCash tallyIntegration.closingStockValue tallyIntegration.valuationDate tallyIntegration.godownLocation")
+          .populate("managerAssignment.user", "name userId role department")
           .populate("managerAssignment.employee", "name employeeId")
           .populate("cashierAssignment.primary", "name employeeId status")
           .populate("cashierAssignment.alternate", "name employeeId status")
@@ -923,7 +906,7 @@ const getDailyCashReportOptions = async (req, res) => {
     let previousClosing = null;
     const { branch, storeName, reportDate, reportTime } = req.query;
     if (branch && storeName && reportDate && reportTime) {
-      const previousReport = await getPreviousApprovedClosing({
+      const previousReport = await getPreviousSubmittedClosing({
         branch,
         storeName,
         reportDate: new Date(reportDate),
@@ -968,6 +951,7 @@ const validateReportSelection = async ({
     : { storeName: branch, status: "ACTIVE" };
   const store = await Store.findOne(storeQuery)
     .select("storeName city managerAssignment employeeAssignmentDetails cashierAssignment")
+    .populate("managerAssignment.user", "name userId role department")
     .populate("managerAssignment.employee", "name employeeId")
     .populate("employeeAssignmentDetails.employee", "name employeeId designation status")
     .lean();
@@ -1011,7 +995,8 @@ const validateReportSelection = async ({
       cashierEmployeeId: cashier._id,
       cashierId: null,
       storeManagerEmployeeId: store.managerAssignment?.employee?._id || store.managerAssignment?.employee || null,
-      storeManagerName: store.managerAssignment?.name || store.managerAssignment?.employee?.name || "",
+      storeManagerUserId: store.managerAssignment?.user?._id || store.managerAssignment?.user || null,
+      storeManagerName: store.managerAssignment?.name || store.managerAssignment?.user?.name || store.managerAssignment?.employee?.name || "",
       assistantManagerEmployeeId: assistant?.employee?._id || assistant?.employee || null,
       assistantManagerName: assistant?.name || assistant?.employee?.name || "",
     };
@@ -1045,7 +1030,8 @@ const validateReportSelection = async ({
     cashierId: cashier._id,
     cashierEmployeeId: null,
     storeManagerEmployeeId: store.managerAssignment?.employee?._id || store.managerAssignment?.employee || null,
-    storeManagerName: store.managerAssignment?.name || store.managerAssignment?.employee?.name || "",
+    storeManagerUserId: store.managerAssignment?.user?._id || store.managerAssignment?.user || null,
+    storeManagerName: store.managerAssignment?.name || store.managerAssignment?.user?.name || store.managerAssignment?.employee?.name || "",
     assistantManagerEmployeeId: assistant?.employee?._id || assistant?.employee || null,
     assistantManagerName: assistant?.name || assistant?.employee?.name || "",
   };
@@ -1144,9 +1130,9 @@ const createDailyCashReport = async (req, res) => {
 
     let finalOpeningCash = parsedOpeningCash;
     let finalOpeningBalanceSource = "MANUAL";
-    let openingBalanceStatus = "PENDING";
+    let openingBalanceStatus = "NOT_REQUIRED";
 
-    const previousReport = await getPreviousApprovedClosing({
+    const previousReport = await getPreviousSubmittedClosing({
       reportDate,
       reportTime,
       branch,
@@ -1170,6 +1156,7 @@ const createDailyCashReport = async (req, res) => {
       cashierId: selection.cashierId,
       cashierName: selection.cashier.name,
       storeManagerEmployeeId: selection.storeManagerEmployeeId,
+      storeManagerUserId: selection.storeManagerUserId,
       storeManagerName: selection.storeManagerName,
       assistantManagerEmployeeId: selection.assistantManagerEmployeeId,
       assistantManagerName: selection.assistantManagerName,
@@ -1341,26 +1328,11 @@ const updateDailyCashReport = async (req, res) => {
       });
     }
 
-    // APPROVAL MUST USE SEPARATE API
-
-    if (req.body.status === "APPROVED") {
-      return res.status(403).json({
-        success: false,
-        message: "Report approval must use the approval workflow",
-      });
-    }
-
-    if (!["DRAFT", "REJECTED"].includes(existingReport.status)) {
-      return res.status(403).json({
-        success: false,
-        message: "Only draft or rejected reports can be modified",
-      });
-    }
-
     const updateData = { ...req.body };
     [
       "cashierName",
       "storeManagerEmployeeId",
+      "storeManagerUserId",
       "storeManagerName",
       "assistantManagerEmployeeId",
       "assistantManagerName",
@@ -1390,6 +1362,7 @@ const updateDailyCashReport = async (req, res) => {
       updateData.cashierEmployeeId = selection.cashierEmployeeId;
       updateData.cashierName = selection.cashier.name;
       updateData.storeManagerEmployeeId = selection.storeManagerEmployeeId;
+      updateData.storeManagerUserId = selection.storeManagerUserId;
       updateData.storeManagerName = selection.storeManagerName;
       updateData.assistantManagerEmployeeId = selection.assistantManagerEmployeeId;
       updateData.assistantManagerName = selection.assistantManagerName;
@@ -1432,6 +1405,9 @@ const updateDailyCashReport = async (req, res) => {
     protectedFields.forEach((field) => {
       delete updateData[field];
     });
+    if (["APPROVED", "REJECTED"].includes(existingReport.status)) {
+      updateData.status = "SUBMITTED";
+    }
 
     // OPENING BALANCE RULES
 
@@ -1442,16 +1418,6 @@ const updateDailyCashReport = async (req, res) => {
         existingReport.openingCashBalance;
 
       updateData.openingBalanceSource = "PREVIOUS_CLOSING";
-    } else {
-      // Manual opening cash cannot be changed after approval/rejection
-      if (
-        ["APPROVED", "REJECTED"].includes(
-          existingReport.openingBalanceStatus
-        )
-      ) {
-        updateData.openingCashBalance =
-          existingReport.openingCashBalance;
-      }
     }
 
     delete updateData.openingOnlineBalance;

@@ -107,7 +107,6 @@ const serializeReport = (report, store) => {
 
 const aggregateSummary = (reportRows) => ({
   submittedReportCount: reportRows.length,
-  pendingReviewCount: reportRows.filter((row) => row.status === "SUBMITTED").length,
   totalSales: sumKnown(reportRows, "totalSales"),
   cashSales: sumKnown(reportRows, "cashSales"),
   onlineSales: sumKnown(reportRows, "onlineSales"),

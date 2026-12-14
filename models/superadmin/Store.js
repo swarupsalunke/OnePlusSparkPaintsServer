@@ -23,6 +23,10 @@ const incentivePolicySchema = new mongoose.Schema(
 
 const managerAssignmentSchema = new mongoose.Schema(
   {
+    user: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    userId: { type: String, default: "" },
+    role: { type: String, default: "" },
+    department: { type: String, default: "" },
     employee: { type: mongoose.Schema.Types.ObjectId, ref: "Employee", default: null },
     employeeId: { type: String, default: "" },
     name: { type: String, default: "" },

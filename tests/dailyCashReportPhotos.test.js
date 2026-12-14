@@ -3,7 +3,10 @@ const assert = require("node:assert/strict");
 const DailyCashReport = require("../models/superadmin/DailyCashReport");
 const cloudinary = require("../config/cloudinary");
 const { uploadDailyCashReportFile } = require("../controllers/superadmin/dailyCashReportUploadController");
-const { updateDailyCashReport } = require("../controllers/superadmin/dailyCashReportController");
+const {
+  submitDailyCashReport,
+  updateDailyCashReport,
+} = require("../controllers/superadmin/dailyCashReportController");
 
 const response = () => ({
   status(code) { this.statusCode = code; return this; },
@@ -50,12 +53,50 @@ test("photo uploads accept images in the correct category and reject PDFs", asyn
   assert.equal(res.statusCode, 400);
 });
 
-test("approved reports cannot be changed to attach a photo", async (t) => {
-  t.mock.method(DailyCashReport, "findById", async () => ({ status: "APPROVED" }));
+test("approved legacy reports can be edited and return to submitted status", async (t) => {
+  const report = new DailyCashReport({
+    reportDate: "2026-12-13",
+    reportTime: "09:00",
+    shift: "Morning",
+    branch: "Branch",
+    storeName: "Store",
+    cashierName: "Cashier",
+    status: "APPROVED",
+  });
+  let update;
+  t.mock.method(DailyCashReport, "findById", async () => report);
+  t.mock.method(DailyCashReport, "findByIdAndUpdate", async (_id, value) => {
+    update = value;
+    return { ...report.toObject(), ...value.$set };
+  });
   const res = response();
   await updateDailyCashReport({
     params: { id: "report" },
     body: { openingPhoto: { fileUrl: "https://example.test/open.jpg" } },
   }, res);
-  assert.equal(res.statusCode, 403);
+  assert.equal(res.statusCode, 200);
+  assert.equal(update.$set.status, "SUBMITTED");
+  assert.equal(update.$set.openingPhoto.fileUrl, "https://example.test/open.jpg");
+});
+
+test("complete reports submit directly without opening cash approval", async (t) => {
+  const sectionKeys = [
+    "opening", "sales", "purchases", "payments", "expenses", "attendance",
+    "stock", "returns", "commission", "cash", "tally", "submission",
+  ];
+  const report = {
+    status: "DRAFT",
+    openingBalanceStatus: "PENDING",
+    sectionProgress: sectionKeys.map((key) => ({ key, status: "COMPLETE" })),
+    sectionAudit: [],
+    async save() {},
+  };
+  t.mock.method(DailyCashReport, "findById", async () => report);
+  const res = response();
+  await submitDailyCashReport({
+    params: { id: "report" },
+    user: { userId: "manager-id" },
+  }, res);
+  assert.equal(res.body.success, true);
+  assert.equal(report.status, "SUBMITTED");
 });

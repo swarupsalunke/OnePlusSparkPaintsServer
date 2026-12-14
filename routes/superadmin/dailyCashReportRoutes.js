@@ -18,11 +18,6 @@ const {
   getDailyCashReportById,
   updateDailyCashReport,
   deleteDailyCashReport,
-  approveDailyCashReport,
-  rejectDailyCashReport,
-  approveOpeningBalance,
-  rejectOpeningBalance,
-  resubmitOpeningBalance,
   getDailyCashReportSources,
   saveDailyCashReportSection,
   submitDailyCashReport,
@@ -120,52 +115,6 @@ router.get(
     "ACCOUNTANT"
   ),
   getDailyCashReportById
-);
-
-// ==========================================
-// APPROVE REPORT
-// ==========================================
-
-router.post(
-  "/:id/approve",
-  authMiddleware,
-  roleMiddleware("SUPER_ADMIN", "DIRECTOR"),
-  approveDailyCashReport
-);
-
-// ==========================================
-// REJECT REPORT
-// ==========================================
-
-router.post(
-  "/:id/reject",
-  authMiddleware,
-  roleMiddleware("SUPER_ADMIN", "DIRECTOR"),
-  rejectDailyCashReport
-);
-
-// opening balance resubmit
-router.put(
-  "/:id/opening-balance/resubmit",
-  authMiddleware,
-  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
-  resubmitOpeningBalance
-);
-
-// OPENING CASH APPROVAL
-
-router.post(
-  "/:id/opening-balance/approve",
-  authMiddleware,
-  roleMiddleware("SUPER_ADMIN", "DIRECTOR"),
-  approveOpeningBalance
-);
-
-router.post(
-  "/:id/opening-balance/reject",
-  authMiddleware,
-  roleMiddleware("SUPER_ADMIN", "DIRECTOR"),
-  rejectOpeningBalance
 );
 
 // ==========================================

@@ -99,7 +99,7 @@ test("linked ERP snapshots are included in totals without creating transactions"
   assert.equal(totals.netSales, 1100);
 });
 
-test("next report opening cash carries forward the approved actual count when available", () => {
+test("next report opening cash carries forward the previous actual count when available", () => {
   assert.equal(getCarryForwardClosingAmount({ actualClosingCash: 875, closingBalance: 900 }), 875);
   assert.equal(getCarryForwardClosingAmount({ closingBalance: 900 }), 900);
 });

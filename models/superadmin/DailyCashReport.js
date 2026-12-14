@@ -34,6 +34,11 @@ const dailyCashReportSchema = new mongoose.Schema(
       ref: "Employee",
       default: null,
     },
+    storeManagerUserId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
     storeManagerName: { type: String, trim: true, default: "" },
     assistantManagerEmployeeId: {
       type: mongoose.Schema.Types.ObjectId,
