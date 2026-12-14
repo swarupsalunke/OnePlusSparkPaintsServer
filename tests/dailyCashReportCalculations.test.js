@@ -1,6 +1,29 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { calculateReportTotals } = require("../controllers/superadmin/dailyCashReportController");
+const {
+  buildStoreReportOptions,
+  calculateReportTotals,
+  getCarryForwardClosingAmount,
+} = require("../controllers/superadmin/dailyCashReportController");
+
+test("daily report branch options come from created store names", () => {
+  const options = buildStoreReportOptions([
+    { storeName: "Main Store", city: "Pune" },
+    { storeName: "Nagpur Store", city: "Nagpur" },
+    { storeName: "Main Store", city: "Pune City" },
+    { storeName: "", city: "Ignored" },
+  ]);
+
+  assert.deepEqual(options.branches.map(({ branchName }) => branchName), [
+    "Main Store",
+    "Nagpur Store",
+  ]);
+  assert.deepEqual(options.storesByBranch["Main Store"], ["Main Store"]);
+  assert.deepEqual(
+    options.branches[0].cashierBranches,
+    ["Pune", "Main Store", "Pune City"]
+  );
+});
 
 test("closing cash excludes digital receipts and matches the cash formula", () => {
   const totals = calculateReportTotals({
@@ -47,4 +70,36 @@ test("cash refunds and partial cash purchase payments affect cash, not digital s
 
   assert.equal(totals.closingBalance, 500);
   assert.equal(totals.digitalSettlement.netDigitalBalance, 1500);
+});
+
+test("linked ERP snapshots are included in totals without creating transactions", () => {
+  const totals = calculateReportTotals({
+    openingCashBalance: 1000,
+    receipts: [{ paymentMode: "CASH", amount: 100 }],
+    expenses: [{ paymentMode: "CASH", amount: 50 }],
+    sectionData: {
+      payments: { sourceSnapshot: { receipts: [{ paymentMode: "CASH", amount: 200 }] } },
+      expenses: { sourceSnapshot: { expenses: [{ paymentMode: "CASH", amount: 20 }] } },
+      purchases: {
+        sourceSnapshot: {
+          bills: [{ paymentStatus: "CASH_PAID", paidAmount: 300, amount: 300, paymentMode: "CASH" }],
+        },
+      },
+      sales: {
+        manualRows: [{ amount: 600 }],
+        sourceSnapshot: { sales: [{ amount: 500 }] },
+      },
+    },
+  });
+
+  assert.equal(totals.closingBalance, 930);
+  assert.equal(totals.totalReceipt, 300);
+  assert.equal(totals.totalExpenses, 70);
+  assert.equal(totals.totalPurchaseAmount, 300);
+  assert.equal(totals.netSales, 1100);
+});
+
+test("next report opening cash carries forward the approved actual count when available", () => {
+  assert.equal(getCarryForwardClosingAmount({ actualClosingCash: 875, closingBalance: 900 }), 875);
+  assert.equal(getCarryForwardClosingAmount({ closingBalance: 900 }), 900);
 });

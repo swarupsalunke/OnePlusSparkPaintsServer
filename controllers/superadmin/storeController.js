@@ -7,6 +7,7 @@ const CompanyBankAccount = require("../../models/superadmin/CompanyBankAccount")
 const Store = require("../../models/superadmin/Store");
 const StoreCounter = require("../../models/superadmin/StoreCounter");
 const { syncStoreTally } = require("../../services/storeTallySyncService");
+const { encryptAccountNumber } = require("../../utils/secureBankDetails");
 
 const storeFields = [
   "storeName",
@@ -30,6 +31,7 @@ const storeFields = [
   "managementNotes",
   "financialSettings",
   "bankAccounts",
+  "bankDetails",
 ];
 
 const nextStoreNumbers = async () => {
@@ -256,6 +258,61 @@ async function validateBankAccounts(accounts = []) {
   }));
 }
 
+const sanitizeStoreBankDetails = (details, storeName, currentDetails = []) => {
+  if (!Array.isArray(details)) throw new Error("Bank details must be a list");
+  if (details.length && !String(storeName || "").trim()) {
+    throw new Error("Save a store name before adding bank details");
+  }
+
+  return details.map((detail) => {
+    if (!detail || typeof detail !== "object") {
+      throw new Error("Each bank detail must be an object");
+    }
+    const accountHolderName = String(detail.accountHolderName || "").trim();
+    const ifscCode = String(detail.ifscCode || "").trim().toUpperCase();
+    const accountType = detail.accountType || "CURRENT";
+    const accountNumber = String(detail.accountNumber || "").replace(/\s/g, "");
+    const existing = detail._id
+      ? currentDetails.find((item) => String(item._id) === String(detail._id))
+      : null;
+
+    if (detail._id && !existing) {
+      throw new Error("Bank details do not belong to this store");
+    }
+    if (!accountHolderName ||
+        !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscCode) ||
+        (accountNumber && !/^\d{9,18}$/.test(accountNumber)) ||
+        (!existing && !/^\d{9,18}$/.test(accountNumber)) ||
+        !["CURRENT", "SAVINGS", "CASH_CREDIT", "OTHER"].includes(accountType)) {
+      throw new Error("Enter a valid account holder, 9–18 digit account number, IFSC code and account type");
+    }
+
+    const encryptedAccount = accountNumber
+      ? encryptAccountNumber(accountNumber)
+      : null;
+    if (!encryptedAccount && !existing?.accountNumberEncrypted) {
+      throw new Error("Enter an account number for each new bank detail");
+    }
+
+    return {
+      ...(existing ? { _id: existing._id } : {}),
+      accountHolderName,
+      branchName: String(storeName).trim(),
+      accountNumberEncrypted: encryptedAccount?.encrypted || existing.accountNumberEncrypted,
+      encryptionIv: encryptedAccount?.iv || existing.encryptionIv,
+      encryptionAuthTag: encryptedAccount?.authTag || existing.encryptionAuthTag,
+      accountNumberLast4: encryptedAccount
+        ? accountNumber.slice(-4)
+        : existing.accountNumberLast4,
+      ifscCode,
+      upiId: String(detail.upiId || "").trim(),
+      merchantQrPosId: String(detail.merchantQrPosId || "").trim(),
+      accountType,
+    };
+  });
+};
+exports.sanitizeStoreBankDetails = sanitizeStoreBankDetails;
+
 const managerDetails = async (input) => {
   if (!input || !input.employee) return null;
   if (!input.effectiveDate || !Number.isFinite(Number(input.fixedMonthlySalary)) || Number(input.fixedMonthlySalary) < 0) {
@@ -460,6 +517,18 @@ const applyCashierAssignment = (store, resolved, requiresHandoverVerification) =
 const pickStoreFields = (body) =>
   Object.fromEntries(storeFields.filter((field) => body[field] !== undefined).map((field) => [field, body[field]]));
 
+const publicStore = (store) => {
+  const data = store.toObject();
+  data.bankDetails = (data.bankDetails || []).map(({
+    accountNumberEncrypted,
+    encryptionIv,
+    encryptionAuthTag,
+    ...details
+  }) => details);
+  return data;
+};
+exports.publicStore = publicStore;
+
 const sendStoreDocumentDownload = (res, download, name) => {
   const fileName = String(name || "store-document")
     .replace(/[\\/\r\n"]/g, "_")
@@ -648,6 +717,9 @@ exports.createStore = async (req, res) => {
         message: "Store name, type, address and working hours are required",
       });
     }
+    if (req.body.bankDetails !== undefined) {
+      fields.bankDetails = sanitizeStoreBankDetails(req.body.bankDetails, fields.storeName);
+    }
 
     const assignmentInputs = req.body.employeeAssignmentDetails ||
       (req.body.employeeAssignments || []).map((employee) => ({ employee }));
@@ -688,7 +760,7 @@ exports.createStore = async (req, res) => {
     await applyEmployeeAssignments(store, assignments);
     if (manager) await syncManagerSalary(manager);
     await store.save();
-    return res.status(201).json({ success: true, message: "Store created successfully", store });
+    return res.status(201).json({ success: true, message: "Store created successfully", store: publicStore(store) });
   } catch (error) {
     console.error("Create store error:", error);
     return res.status(400).json({ success: false, message: error.message || "Failed to create store" });
@@ -697,10 +769,22 @@ exports.createStore = async (req, res) => {
 
 exports.updateStore = async (req, res) => {
   try {
-    const store = await Store.findById(req.params.id);
+    const store = await Store.findById(req.params.id)
+      .select("+bankDetails.accountNumberEncrypted +bankDetails.encryptionIv +bankDetails.encryptionAuthTag");
     if (!store) return res.status(404).json({ success: false, message: "Store not found" });
 
     const fields = pickStoreFields(req.body);
+    if (req.body.bankDetails !== undefined) {
+      fields.bankDetails = sanitizeStoreBankDetails(
+        req.body.bankDetails,
+        fields.storeName || store.storeName,
+        store.bankDetails
+      );
+    } else if (fields.storeName && fields.storeName !== store.storeName) {
+      store.bankDetails.forEach((details) => {
+        details.branchName = fields.storeName;
+      });
+    }
     let assignmentData;
     let conflictingStores = [];
     if (req.body.employeeAssignmentDetails !== undefined || req.body.employeeAssignments !== undefined) {
@@ -761,7 +845,7 @@ exports.updateStore = async (req, res) => {
     }
     Object.assign(store, fields);
     await store.save();
-    return res.status(200).json({ success: true, message: "Store updated successfully", store });
+    return res.status(200).json({ success: true, message: "Store updated successfully", store: publicStore(store) });
   } catch (error) {
     console.error("Update store error:", error);
     return res.status(400).json({ success: false, message: error.message || "Failed to update store" });

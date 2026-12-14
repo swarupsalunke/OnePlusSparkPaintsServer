@@ -8,6 +8,12 @@ const attendanceSchema = new mongoose.Schema(
             ref: "Employee",
             required: true,
         },
+        storeId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "Store",
+            default: null,
+            index: true,
+        },
 
         date: {
             type: Date,

@@ -2,6 +2,19 @@
 const mongoose = require("mongoose");
 
 const paymentModes = ["CASH", "UPI", "CARD", "NET_BANKING", "OTHER"];
+const reportSectionSchema = new mongoose.Schema(
+  {
+    key: { type: String, required: true },
+    status: {
+      type: String,
+      enum: ["PENDING", "COMPLETE"],
+      default: "PENDING",
+    },
+    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    updatedAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
 
 const dailyCashReportSchema = new mongoose.Schema(
   {
@@ -11,12 +24,61 @@ const dailyCashReportSchema = new mongoose.Schema(
     shift: { type: String, required: true, trim: true },
     branch: { type: String, required: true, trim: true },
     storeName: { type: String, required: true, trim: true },
+    storeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Store",
+      default: null,
+    },
+    storeManagerEmployeeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Employee",
+      default: null,
+    },
+    storeManagerName: { type: String, trim: true, default: "" },
+    assistantManagerEmployeeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Employee",
+      default: null,
+    },
+    assistantManagerName: { type: String, trim: true, default: "" },
+    cashierEmployeeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Employee",
+      default: null,
+    },
     cashierId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       default: null,
     },
     cashierName: { type: String, required: true, trim: true },
+    actualClosingTime: { type: String, trim: true, default: "" },
+    actualClosingCash: { type: Number, min: 0, default: null },
+    closingDifference: { type: Number, default: null },
+    netSales: { type: Number, min: 0, default: 0 },
+    tallyClosingStockAmount: { type: Number, min: 0, default: null },
+    tallyValuationDate: { type: Date, default: null },
+    sectionData: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },
+    sectionProgress: { type: [reportSectionSchema], default: [] },
+    sectionAudit: [
+      {
+        sectionKey: { type: String, required: true },
+        changedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+        changedAt: { type: Date, default: Date.now },
+        previousData: { type: mongoose.Schema.Types.Mixed, default: null },
+        nextData: { type: mongoose.Schema.Types.Mixed, default: null },
+      },
+    ],
+    sourceRecords: [
+      {
+        sectionKey: { type: String, required: true },
+        sourceType: { type: String, required: true },
+        sourceId: { type: mongoose.Schema.Types.ObjectId, required: true },
+        reference: { type: String, trim: true, default: "" },
+        amount: { type: Number, default: 0 },
+        date: { type: Date, default: null },
+      },
+    ],
     openingPhoto: {
       fileName: { type: String, trim: true },
       fileUrl: { type: String, trim: true },
@@ -33,6 +95,12 @@ const dailyCashReportSchema = new mongoose.Schema(
       enum: ["DRAFT", "SUBMITTED", "APPROVED", "REJECTED"],
       default: "DRAFT",
     },
+    submittedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    submittedAt: { type: Date, default: null },
 
     // APPROVAL DETAILS
     approvedBy: {

@@ -1,10 +1,31 @@
 const DailyCashReport = require("../../models/superadmin/DailyCashReport");
-const Branch = require("../../models/superadmin/Branch");
+const Store = require("../../models/superadmin/Store");
 const User = require("../../models/superadmin/User");
 const Employee = require("../../models/superadmin/employeeModel");
+const Order = require("../../models/superadmin/Order");
+const PurchaseOrder = require("../../models/superadmin/PurchaseOrder");
+const PurchaseBill = require("../../models/superadmin/PurchaseBill");
+const FinanceTransaction = require("../../models/superadmin/financeTransactionModel");
+const StockMovement = require("../../models/superadmin/StockMovement");
+const InboundMaterial = require("../../models/superadmin/InboundMaterial");
+const Commission = require("../../models/superadmin/commissionModel");
 const mongoose = require("mongoose");
 
 const authorizedCashierRoles = ["STORE_CASHIER", "STORE_MANAGER", "MANAGER"];
+const reportSectionKeys = [
+  "opening",
+  "sales",
+  "purchases",
+  "payments",
+  "expenses",
+  "attendance",
+  "stock",
+  "returns",
+  "commission",
+  "cash",
+  "tally",
+  "submission",
+];
 
 // ==========================================
 // HELPER FUNCTIONS
@@ -13,6 +34,504 @@ const authorizedCashierRoles = ["STORE_CASHIER", "STORE_MANAGER", "MANAGER"];
 const toNumber = (value) => {
   const number = Number(value);
   return Number.isFinite(number) ? number : 0;
+};
+const getCarryForwardClosingAmount = (report) =>
+  toNumber(report?.actualClosingCash ?? report?.closingBalance);
+
+const getReportDayRange = (reportDate) => {
+  const start = new Date(reportDate);
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(reportDate);
+  end.setHours(23, 59, 59, 999);
+  return { $gte: start, $lte: end };
+};
+
+const getDailyCashReportSourceData = async (report) => {
+  const store = report.storeId
+    ? await Store.findById(report.storeId)
+      .select("storeName tallyIntegration")
+      .lean()
+    : await Store.findOne({ storeName: report.storeName })
+      .select("storeName tallyIntegration")
+      .lean();
+  if (!store) return {
+    store: null,
+    sales: [],
+    purchaseOrders: [],
+    bills: [],
+    receipts: [],
+    expenses: [],
+    attendance: [],
+    stockMovements: [],
+    commissions: [],
+    tally: { closingStockValue: null, valuationDate: null, godownLocation: "" },
+  };
+
+  const dateRange = getReportDayRange(report.reportDate);
+  const purchaseOrdersQuery = { storeId: store._id, orderDate: dateRange, status: "Open" };
+  const [sales, purchaseOrders, financeTransactions, stockMovements, commissions] = await Promise.all([
+    Order.find({
+      storeId: store._id,
+      orderDate: dateRange,
+      orderType: { $in: ["Retail Order", "Shop Order"] },
+      status: { $in: ["Approved", "Processing", "Dispatched", "Delivered"] },
+    })
+      .populate("dealer", "name")
+      .populate("items.product", "productName sku")
+      .select("orderNumber orderDate dealer items totalAmount paymentStatus status")
+      .lean(),
+    PurchaseOrder.find(purchaseOrdersQuery)
+      .populate("supplier", "supplierCompanyName")
+      .populate("items.product", "productName sku")
+      .select("orderNumber orderDate supplier items status")
+      .lean(),
+    FinanceTransaction.find({
+      storeId: store._id,
+      date: dateRange,
+      purchaseBill: null,
+    })
+      .select("transactionId type date description category account amount paymentMode status invoice vendor")
+      .lean(),
+    store.tallyIntegration?.godownLocation
+      ? StockMovement.find({
+        warehouse: store.tallyIntegration.godownLocation,
+        movementDate: dateRange,
+      })
+        .populate("product", "productName sku")
+        .populate("purchaseReceipt", "grnNumber value")
+        .select("movementType quantity unit warehouse movementDate reference remarks purchaseReceipt product")
+        .lean()
+      : Promise.resolve([]),
+    Commission.find({
+      branch: store.storeName,
+      createdAt: dateRange,
+    })
+      .select("user userType branch schemeSource salesAmount commissionPercentage netPayable status createdAt")
+      .lean(),
+  ]);
+  const bills = purchaseOrders.length
+    ? await PurchaseBill.find({
+      purchaseOrder: { $in: purchaseOrders.map((order) => order._id) },
+      billDate: dateRange,
+    })
+      .populate("supplier", "supplierCompanyName")
+      .populate("financeTransaction", "status paymentMode")
+      .select("purchaseOrder billNumber billDate amount supplier financeTransaction")
+      .lean()
+    : [];
+  const attendanceModel = mongoose.models.Attendance;
+  const assignments = await Store.findById(store._id).select(
+    "managerAssignment.employee cashierAssignment.primary cashierAssignment.alternate employeeAssignmentDetails.employee"
+  ).lean();
+  const assignedEmployeeIds = [
+    assignments?.managerAssignment?.employee,
+    assignments?.cashierAssignment?.primary,
+    assignments?.cashierAssignment?.alternate,
+    ...(assignments?.employeeAssignmentDetails || []).map((item) => item.employee),
+  ].filter(Boolean);
+  const attendance = attendanceModel && assignedEmployeeIds.length
+    ? await attendanceModel.find({
+      storeId: store._id,
+      date: dateRange,
+      employee: { $in: assignedEmployeeIds },
+    })
+      .populate("employee", "employeeId name designation")
+      .lean()
+    : [];
+  const receipts = financeTransactions.filter((item) =>
+    item.type === "PAYMENT_RECEIVED" &&
+    item.status === "RECEIVED" &&
+    item.paymentMode !== "NA"
+  );
+  const expenses = financeTransactions.filter((item) =>
+    item.type === "PENDING_PAYMENT" &&
+    item.status === "PAID" &&
+    item.paymentMode !== "NA"
+  );
+  return {
+    store,
+    sales,
+    purchaseOrders,
+    bills,
+    receipts,
+    expenses,
+    attendance,
+    stockMovements,
+    commissions,
+    tally: {
+      closingStockValue: store.tallyIntegration?.closingStockValue ?? null,
+      valuationDate: store.tallyIntegration?.valuationDate || null,
+      godownLocation: store.tallyIntegration?.godownLocation || "",
+    },
+  };
+};
+
+const makeSectionSourceSnapshot = (sectionKey, sources) => {
+  if (sectionKey === "sales") {
+    return {
+      sales: sources.sales.map((item) => ({
+        sourceId: item._id,
+        reference: item.orderNumber,
+        date: item.orderDate,
+        amount: toNumber(item.totalAmount),
+        customerName: item.dealer?.name || "",
+        status: item.status,
+      })),
+    };
+  }
+  if (sectionKey === "purchases") {
+    return {
+      purchaseOrders: sources.purchaseOrders.map((item) => ({
+        sourceId: item._id,
+        reference: item.orderNumber,
+        date: item.orderDate,
+        amount: sum(item.items, (line) => toNumber(line.quantity) * toNumber(line.unitPrice)),
+        vendorName: item.supplier?.supplierCompanyName || "",
+      })),
+      bills: sources.bills.map((item) => ({
+        sourceId: item._id,
+        reference: item.billNumber,
+        date: item.billDate,
+        amount: toNumber(item.amount),
+        vendorName: item.supplier?.supplierCompanyName || "",
+        paymentStatus: item.financeTransaction?.status === "PAID" && item.financeTransaction?.paymentMode !== "NA" ? "CASH_PAID" : "CREDIT",
+        paidAmount: item.financeTransaction?.status === "PAID" && item.financeTransaction?.paymentMode !== "NA" ? toNumber(item.amount) : 0,
+        paymentMode: item.financeTransaction?.paymentMode || "NA",
+      })),
+    };
+  }
+  if (sectionKey === "payments") {
+    return {
+      receipts: sources.receipts.map((item) => ({
+        sourceId: item._id,
+        reference: item.invoice || item.transactionId,
+        date: item.date,
+        amount: toNumber(item.amount),
+        paymentMode: item.paymentMode,
+        customerName: item.vendor || "",
+        receiptNo: item.transactionId,
+      })),
+    };
+  }
+  if (sectionKey === "expenses") {
+    return {
+      expenses: sources.expenses.map((item) => ({
+        sourceId: item._id,
+        reference: item.invoice || item.transactionId,
+        date: item.date,
+        amount: toNumber(item.amount),
+        paymentMode: item.paymentMode,
+        payee: item.vendor || "",
+        expenseHead: item.category || item.description,
+      })),
+    };
+  }
+  if (sectionKey === "attendance") {
+    return {
+      attendance: sources.attendance.map((item) => ({
+        sourceId: item._id,
+        reference: item.employee?.employeeId || item.employee?.name || "",
+        date: item.date,
+        amount: 0,
+        status: item.status,
+        employeeName: item.employee?.name || "",
+      })),
+    };
+  }
+  if (sectionKey === "stock") {
+    return {
+      stockMovements: sources.stockMovements.map((item) => ({
+        sourceId: item._id,
+        reference: item.reference || item.purchaseReceipt?.grnNumber || "",
+        date: item.movementDate,
+        amount: toNumber(item.purchaseReceipt?.value),
+        movementType: item.movementType,
+        quantity: toNumber(item.quantity),
+        unit: item.unit,
+        productName: item.product?.productName || "",
+        warehouse: item.warehouse,
+      })),
+    };
+  }
+  if (sectionKey === "commission") {
+    return {
+      commissions: sources.commissions.map((item) => ({
+        sourceId: item._id,
+        reference: item.schemeSource || item.user,
+        date: item.createdAt,
+        amount: toNumber(item.netPayable),
+        payee: item.user,
+        status: item.status,
+      })),
+    };
+  }
+  return {};
+};
+
+const getDailyCashReportSources = async (req, res) => {
+  try {
+    const report = await DailyCashReport.findById(req.params.id).lean();
+    if (!report) return res.status(404).json({ success: false, message: "Daily cash report not found" });
+    const sources = await getDailyCashReportSourceData(report);
+    return res.json({ success: true, sources });
+  } catch (error) {
+    console.error("Get daily report sources error:", error);
+    return res.status(500).json({ success: false, message: "Failed to fetch linked ERP data" });
+  }
+};
+
+const saveDailyCashReportSection = async (req, res) => {
+  try {
+    const { id, sectionKey } = req.params;
+    const { data } = req.body;
+    if (!reportSectionKeys.includes(sectionKey) || !data || typeof data !== "object" || Array.isArray(data)) {
+      return res.status(400).json({ success: false, message: "A valid report section and section data are required" });
+    }
+
+    const report = await DailyCashReport.findById(id);
+    if (!report) return res.status(404).json({ success: false, message: "Daily cash report not found" });
+    if (!["DRAFT", "REJECTED"].includes(report.status)) {
+      return res.status(403).json({ success: false, message: "Only draft or rejected reports can be edited" });
+    }
+
+    const sources = await getDailyCashReportSourceData(report.toObject());
+    const sourceSnapshot = makeSectionSourceSnapshot(sectionKey, sources);
+    const sectionData = { ...(report.sectionData || {}) };
+    const previousData = sectionData[sectionKey] || null;
+    const nextData = { ...data, sourceSnapshot };
+    const manualRows = Array.isArray(data.manualRows) ? data.manualRows : [];
+    if (manualRows.some((item) => !item || typeof item !== "object" || Array.isArray(item))) {
+      return res.status(400).json({ success: false, message: "Manual entries must be valid row objects" });
+    }
+    if (manualRows.some((item) =>
+      ["amount", "paidAmount", "quantity", "value"].some((field) =>
+        item[field] !== undefined && item[field] !== "" &&
+        (!Number.isFinite(Number(item[field])) || Number(item[field]) < 0)
+      )
+    )) {
+      return res.status(400).json({ success: false, message: "Manual row amounts and quantities must be non-negative numbers" });
+    }
+    const linkedReferences = Object.values(sourceSnapshot).flat().map((item) =>
+      String(item.reference || "").trim().toLowerCase()
+    ).filter(Boolean);
+    const duplicateManual = manualRows.some((item) =>
+      [item.invoiceNo, item.billNo, item.referenceNo, item.receiptNo]
+        .some((value) => value && linkedReferences.includes(String(value).trim().toLowerCase()))
+    );
+    if (duplicateManual) {
+      return res.status(409).json({
+        success: false,
+        message: "A manual row duplicates an ERP-linked invoice, bill or receipt. Remove the duplicate row.",
+      });
+    }
+
+    const requiredFields = {
+      sales: ["invoiceNo", "amount"],
+      purchases: ["billNo", "vendorName", "amount"],
+      payments: ["amount", "paymentMode"],
+      expenses: ["expenseHead", "amount", "paymentMode"],
+      attendance: ["employeeName", "status"],
+      stock: ["productName", "movementType", "quantity", "unit"],
+      returns: ["invoiceNo", "amount", "refundMode"],
+      commission: ["payee", "amount"],
+    }[sectionKey] || [];
+    const completeManualRows = manualRows.length > 0 && manualRows.every((item) =>
+      requiredFields.every((field) => item[field] !== undefined && String(item[field]).trim() !== "")
+    ) && (sectionKey !== "payments" || manualRows.every((item) =>
+      [item.receiptNo, item.invoiceNo, item.referenceNo].some((value) => String(value || "").trim())
+    ));
+    const hasSources = sectionKey === "purchases"
+      ? (sourceSnapshot.bills || []).length > 0
+      : Object.values(sourceSnapshot).some((items) => items.length > 0);
+    if (manualRows.length || hasSources ||
+      sectionKey === "attendance" && Array.isArray(data.advanceSalary) && data.advanceSalary.length) {
+      nextData.noActivity = false;
+    }
+    let complete = Boolean(nextData.noActivity === true && !manualRows.length && !hasSources) ||
+      completeManualRows ||
+      (!manualRows.length && hasSources);
+    if (sectionKey === "opening") {
+      complete = Boolean(report.reportDate && report.reportTime && report.storeName && report.cashierName);
+    } else if (sectionKey === "cash") {
+      const actualCash = Number(data.actualClosingCash);
+      complete = data.actualClosingCash !== "" && data.actualClosingCash != null &&
+        Number.isFinite(actualCash) && actualCash >= 0 &&
+        /^\d{2}:\d{2}$/.test(data.actualClosingTime || "");
+      if (complete) {
+        report.actualClosingCash = actualCash;
+        report.actualClosingTime = data.actualClosingTime;
+        report.closingDifference = Number((actualCash - toNumber(report.closingBalance)).toFixed(2));
+      }
+    } else if (sectionKey === "tally") {
+      const hasManualValue = data.manualValue !== "" && data.manualValue != null &&
+        Number.isFinite(Number(data.manualValue)) && Number(data.manualValue) >= 0;
+      complete = data.noTally === true || hasManualValue || sources.tally?.closingStockValue != null;
+      report.tallyClosingStockAmount = sources.tally?.closingStockValue ??
+        (hasManualValue ? Number(data.manualValue) : null);
+      report.tallyValuationDate = sources.tally?.valuationDate || null;
+    } else if (sectionKey === "submission") {
+      complete = Boolean(report.openingPhoto?.fileUrl && report.closingPhoto?.fileUrl);
+      if (typeof data.remarks === "string") report.remarks = data.remarks.trim();
+    }
+
+    if (sectionKey === "sales") {
+      const manualSales = manualRows.reduce((total, item) => total + toNumber(item.amount), 0);
+      const linkedSales = sum(sourceSnapshot.sales || [], (item) => toNumber(item.amount));
+      report.netSales = Math.max(0, manualSales + linkedSales - toNumber(report.totalSalesReturn));
+    }
+    if (sectionKey === "payments") {
+      report.receipts = manualRows.map((item) => ({
+        classification: item.classification || "TODAYS_SALE",
+        customerName: item.customerName || "",
+        receiptNo: item.receiptNo || "",
+        referenceNo: item.referenceNo || "",
+        invoiceNo: item.invoiceNo || "",
+        amount: toNumber(item.amount),
+        paymentMode: item.paymentMode || "CASH",
+        remarks: item.remarks || "",
+      }));
+    } else if (sectionKey === "expenses") {
+      report.expenses = manualRows.map((item) => ({
+        expenseHead: item.expenseHead || "",
+        payee: item.payee || "",
+        amount: toNumber(item.amount),
+        paymentMode: item.paymentMode || "CASH",
+        billAttachment: item.billAttachment || "",
+        remarks: item.remarks || "",
+      }));
+    } else if (sectionKey === "purchases") {
+      report.purchaseBills = manualRows.map((item) => ({
+        vendorName: item.vendorName || "",
+        billNo: item.billNo || "",
+        amount: toNumber(item.amount),
+        paymentStatus: item.paymentStatus || "CREDIT",
+        paidAmount: toNumber(item.paidAmount),
+        paymentMode: item.paymentMode || "CASH",
+        attachment: item.attachment || "",
+      }));
+    } else if (sectionKey === "returns") {
+      report.salesReturns = manualRows.map((item) => ({
+        returnNo: item.returnNo || "",
+        invoiceNo: item.invoiceNo || "",
+        customerName: item.customerName || "",
+        amount: toNumber(item.amount),
+        refundMode: item.refundMode || "CASH",
+        referenceNo: item.referenceNo || "",
+        remarks: item.remarks || "",
+      }));
+    } else if (sectionKey === "attendance") {
+      if (Array.isArray(data.advanceSalary)) {
+        if (data.advanceSalary.some((item) => !item || typeof item !== "object" || Array.isArray(item))) {
+          return res.status(400).json({ success: false, message: "Salary advances must be valid row objects" });
+        }
+        const completeSalaryRows = data.advanceSalary.every((item) =>
+          mongoose.isValidObjectId(item.employeeId) &&
+          item.amount !== "" &&
+          item.amount != null &&
+          Number.isFinite(Number(item.amount)) &&
+          Number(item.amount) >= 0
+        );
+        if (!data.advanceSalary.length) {
+          report.advanceSalary = [];
+        } else if (completeSalaryRows) {
+          const employees = await resolveAdvanceEmployees(data.advanceSalary);
+          if (employees.error) return res.status(400).json({ success: false, message: employees.error });
+          report.advanceSalary = employees.advanceSalary;
+          complete = complete || data.advanceSalary.length > 0;
+        } else {
+          report.advanceSalary = [];
+          complete = false;
+        }
+      }
+    }
+
+    sectionData[sectionKey] = nextData;
+    report.sectionData = sectionData;
+    const progress = (report.sectionProgress || []).filter((item) => item.key !== sectionKey);
+    progress.push({
+      key: sectionKey,
+      status: complete ? "COMPLETE" : "PENDING",
+      updatedBy: req.user.userId,
+      updatedAt: new Date(),
+    });
+    report.sectionProgress = progress;
+
+    const sectionReferences = [];
+    Object.entries(sourceSnapshot).forEach(([sourceType, items]) => {
+      items.forEach((item) => {
+        if (!mongoose.isValidObjectId(item.sourceId)) return;
+        sectionReferences.push({
+          sectionKey,
+          sourceType,
+          sourceId: item.sourceId,
+          reference: item.reference || "",
+          amount: toNumber(item.amount),
+          date: item.date || null,
+        });
+      });
+    });
+    report.sourceRecords = [
+      ...(report.sourceRecords || []).filter((item) => item.sectionKey !== sectionKey),
+      ...sectionReferences,
+    ];
+    report.sectionAudit = [
+      ...(report.sectionAudit || []).slice(-199),
+      {
+        sectionKey,
+        changedBy: req.user.userId,
+        changedAt: new Date(),
+        previousData,
+        nextData: data,
+      },
+    ];
+    const calculatedTotals = calculateReportTotals(report.toObject());
+    Object.assign(report, calculatedTotals);
+    await report.save();
+    return res.json({ success: true, report });
+  } catch (error) {
+    console.error("Save daily report section error:", error);
+    return res.status(500).json({ success: false, message: "Failed to save report section", error: error.message });
+  }
+};
+
+const submitDailyCashReport = async (req, res) => {
+  try {
+    const report = await DailyCashReport.findById(req.params.id);
+    if (!report) return res.status(404).json({ success: false, message: "Daily cash report not found" });
+    if (!["DRAFT", "REJECTED"].includes(report.status)) {
+      return res.status(409).json({ success: false, message: "Only draft or rejected reports can be submitted" });
+    }
+    const completeSections = new Set(
+      (report.sectionProgress || []).filter((section) => section.status === "COMPLETE").map((section) => section.key)
+    );
+    const pending = reportSectionKeys.filter((key) => !completeSections.has(key));
+    if (pending.length) {
+      return res.status(400).json({
+        success: false,
+        message: "Complete all report sections before submission",
+        pendingSections: pending,
+      });
+    }
+    if (!["APPROVED", "NOT_REQUIRED"].includes(report.openingBalanceStatus)) {
+      return res.status(400).json({ success: false, message: "Opening cash balance must be approved first" });
+    }
+    const previousStatus = report.status;
+    report.status = "SUBMITTED";
+    report.submittedBy = req.user.userId;
+    report.submittedAt = new Date();
+    report.sectionAudit.push({
+      sectionKey: "submission",
+      changedBy: req.user.userId,
+      changedAt: new Date(),
+      previousData: { status: previousStatus },
+      nextData: { status: "SUBMITTED" },
+    });
+    await report.save();
+    return res.json({ success: true, report });
+  } catch (error) {
+    console.error("Submit daily report error:", error);
+    return res.status(500).json({ success: false, message: "Failed to submit daily report" });
+  }
 };
 
 const sum = (items, callback) => {
@@ -61,7 +580,9 @@ const getPurchasePaidAmount = (item) => {
 
 const calculateReportTotals = (data) => {
   const collections = data.collections || {};
-  const receipts = data.receipts || [];
+  const linkedReceipts =
+    data.sectionData?.payments?.sourceSnapshot?.receipts || [];
+  const receipts = [...(data.receipts || []), ...linkedReceipts];
 
   // RECEIPTS
 
@@ -85,7 +606,9 @@ const calculateReportTotals = (data) => {
 
   // EXPENSES
 
-  const expenses = data.expenses || [];
+  const linkedExpenses =
+    data.sectionData?.expenses?.sourceSnapshot?.expenses || [];
+  const expenses = [...(data.expenses || []), ...linkedExpenses];
 
   const totalExpenses = sum(
     expenses,
@@ -117,9 +640,21 @@ const calculateReportTotals = (data) => {
   const totalDigitalAdvanceSalary =
     totalAdvanceSalary - totalCashAdvanceSalary;
 
+  const salesRows = data.sectionData?.sales?.manualRows || [];
+  const linkedSales =
+    data.sectionData?.sales?.sourceSnapshot?.sales || [];
+  const netSales = Math.max(
+    0,
+    sum(salesRows, (item) => toNumber(item.amount)) +
+      sum(linkedSales, (item) => toNumber(item.amount)) -
+      sum(data.salesReturns || [], (item) => toNumber(item.amount))
+  );
+
   // PURCHASE BILLS
 
-  const purchaseBills = data.purchaseBills || [];
+  const linkedPurchaseBills =
+    data.sectionData?.purchases?.sourceSnapshot?.bills || [];
+  const purchaseBills = [...(data.purchaseBills || []), ...linkedPurchaseBills];
 
   const totalPurchaseAmount = sum(
     purchaseBills,
@@ -271,6 +806,7 @@ const calculateReportTotals = (data) => {
     totalDigitalSalesReturn,
 
     closingBalance,
+    netSales,
 
     digitalSettlement: {
       totalDigitalReceipts,
@@ -324,12 +860,51 @@ const getPreviousApprovedClosing = async ({
   return previousReport;
 };
 
+const buildStoreReportOptions = (stores) => {
+  const branches = new Map();
+  for (const store of stores) {
+    const storeName = typeof store.storeName === "string" ? store.storeName.trim() : "";
+    if (!storeName) continue;
+
+    const key = storeName.toLowerCase();
+    const branch = branches.get(key) || {
+      branchName: storeName,
+      storeName,
+      cashierBranches: [],
+    };
+    const cashierBranches = new Set(branch.cashierBranches);
+    [store.city, storeName].forEach((value) => {
+      if (typeof value === "string" && value.trim()) {
+        cashierBranches.add(value.trim());
+      }
+    });
+    branch.cashierBranches = Array.from(cashierBranches);
+    branches.set(key, branch);
+  }
+
+  const branchOptions = Array.from(branches.values()).sort((a, b) =>
+    a.branchName.localeCompare(b.branchName)
+  );
+  return {
+    branches: branchOptions,
+    storesByBranch: Object.fromEntries(
+      branchOptions.map(({ branchName, storeName }) => [branchName, [storeName]])
+    ),
+  };
+};
+
 const getDailyCashReportOptions = async (req, res) => {
   try {
-    const [branchRecords, existingBranches, cashiers, employees, reportStores] =
+    const [stores, cashiers, employees] =
       await Promise.all([
-        Branch.find().select("branchName storeName").sort({ branchName: 1 }).lean(),
-        User.distinct("branch", { branch: { $nin: ["", null] } }),
+        Store.find({ status: "ACTIVE" })
+          .select("storeName storeCode city managerAssignment.name managerAssignment.employee managerAssignment.designation employeeAssignmentDetails.employee employeeAssignmentDetails.name employeeAssignmentDetails.designation employeeAssignmentDetails.employmentStatus cashierAssignment.primary cashierAssignment.alternate cashierAssignment.assignedShift cashierAssignment.dailyReportPermission financialSettings.dailyOpeningCash tallyIntegration.closingStockValue tallyIntegration.valuationDate tallyIntegration.godownLocation")
+          .populate("managerAssignment.employee", "name employeeId")
+          .populate("cashierAssignment.primary", "name employeeId status")
+          .populate("cashierAssignment.alternate", "name employeeId status")
+          .populate("employeeAssignmentDetails.employee", "name employeeId designation status")
+          .sort({ storeName: 1 })
+          .lean(),
         User.find({
           role: { $in: authorizedCashierRoles },
           status: "ACTIVE",
@@ -341,54 +916,9 @@ const getDailyCashReportOptions = async (req, res) => {
           .select("_id employeeId name department designation")
           .sort({ name: 1 })
           .lean(),
-        DailyCashReport.aggregate([
-          {
-            $group: {
-              _id: { branch: "$branch", storeName: "$storeName" },
-            },
-          },
-        ]),
       ]);
 
-    const branches = new Map();
-    branchRecords.forEach((branch) => {
-      branches.set(branch.branchName.trim().toLowerCase(), {
-        branchName: branch.branchName,
-        storeName: branch.storeName || branch.branchName,
-      });
-    });
-    existingBranches.forEach((branchName) => {
-      if (typeof branchName !== "string" || !branchName.trim()) return;
-      const key = branchName.trim().toLowerCase();
-      if (!branches.has(key)) {
-        branches.set(key, {
-          branchName: branchName.trim(),
-          storeName: branchName.trim(),
-        });
-      }
-    });
-    reportStores.forEach(({ _id }) => {
-      const branchName = _id?.branch;
-      if (typeof branchName !== "string" || !branchName.trim()) return;
-      const key = branchName.trim().toLowerCase();
-      if (!branches.has(key)) {
-        branches.set(key, {
-          branchName: branchName.trim(),
-          storeName: branchName.trim(),
-        });
-      }
-    });
-
-    const storesByBranch = {};
-    for (const { branchName, storeName } of branches.values()) {
-      const historicStores = reportStores
-        .filter((report) => report._id?.branch === branchName)
-        .map((report) => report._id?.storeName)
-        .filter(Boolean);
-      storesByBranch[branchName] = Array.from(
-        new Set([storeName, ...historicStores].filter(Boolean))
-      ).sort((a, b) => a.localeCompare(b));
-    }
+    const { branches, storesByBranch } = buildStoreReportOptions(stores);
 
     let previousClosing = null;
     const { branch, storeName, reportDate, reportTime } = req.query;
@@ -401,7 +931,7 @@ const getDailyCashReportOptions = async (req, res) => {
       });
       if (previousReport) {
         previousClosing = {
-          amount: previousReport.closingBalance,
+          amount: getCarryForwardClosingAmount(previousReport),
           reportId: previousReport._id,
         };
       }
@@ -409,10 +939,9 @@ const getDailyCashReportOptions = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      branches: Array.from(branches.values()).sort((a, b) =>
-        a.branchName.localeCompare(b.branchName)
-      ),
+      branches,
       storesByBranch,
+      stores,
       cashiers,
       employees,
       previousClosing,
@@ -426,16 +955,78 @@ const getDailyCashReportOptions = async (req, res) => {
   }
 };
 
-const validateReportSelection = async ({ branch, storeName, cashierId }) => {
+const validateReportSelection = async ({
+  branch,
+  storeName,
+  storeId,
+  cashierId,
+  cashierEmployeeId,
+  shift,
+}) => {
+  const storeQuery = storeId && mongoose.isValidObjectId(storeId)
+    ? { _id: storeId }
+    : { storeName: branch, status: "ACTIVE" };
+  const store = await Store.findOne(storeQuery)
+    .select("storeName city managerAssignment employeeAssignmentDetails cashierAssignment")
+    .populate("managerAssignment.employee", "name employeeId")
+    .populate("employeeAssignmentDetails.employee", "name employeeId designation status")
+    .lean();
+  if (!store || storeName !== store.storeName || branch !== store.storeName) {
+    return { error: "Select a registered store for this branch." };
+  }
+
+  if (cashierEmployeeId) {
+    if (!mongoose.isValidObjectId(cashierEmployeeId)) {
+      return { error: "Select the cashier assigned to this store." };
+    }
+    const assignedCashiers = [
+      store.cashierAssignment?.primary,
+      store.cashierAssignment?.alternate,
+    ].filter(Boolean).map(String);
+    const shiftKey = String(shift || "").toUpperCase().replace(/\s+/g, "_");
+    const matchesShift = store.cashierAssignment?.assignedShift === "FULL_DAY" ||
+      store.cashierAssignment?.assignedShift === shiftKey;
+    const expectedCashier = matchesShift
+      ? store.cashierAssignment?.primary || store.cashierAssignment?.alternate
+      : store.cashierAssignment?.alternate || store.cashierAssignment?.primary;
+    const cashier = await Employee.findOne({
+      _id: cashierEmployeeId,
+      status: "ACTIVE",
+    }).select("_id name employeeId");
+    if (
+      !cashier ||
+      !assignedCashiers.includes(String(cashier._id)) ||
+      String(expectedCashier) !== String(cashier._id) ||
+      store.cashierAssignment?.dailyReportPermission === false
+    ) {
+      return { error: "The selected employee is not an active daily-report cashier assigned to this store." };
+    }
+    const assistant = (store.employeeAssignmentDetails || []).find((assignment) =>
+      assignment.employmentStatus === "ACTIVE" &&
+      /assistant\s*manager/i.test(assignment.designation || assignment.employee?.designation || "")
+    );
+    return {
+      store,
+      cashier,
+      cashierEmployeeId: cashier._id,
+      cashierId: null,
+      storeManagerEmployeeId: store.managerAssignment?.employee?._id || store.managerAssignment?.employee || null,
+      storeManagerName: store.managerAssignment?.name || store.managerAssignment?.employee?.name || "",
+      assistantManagerEmployeeId: assistant?.employee?._id || assistant?.employee || null,
+      assistantManagerName: assistant?.name || assistant?.employee?.name || "",
+    };
+  }
+
   if (!mongoose.Types.ObjectId.isValid(cashierId)) {
     return { error: "Select an authorized cashier." };
   }
 
+  const cashierBranches = [store.city, store.storeName].filter(Boolean);
   const cashier = await User.findOne({
     _id: cashierId,
     role: { $in: authorizedCashierRoles },
     status: "ACTIVE",
-    branch,
+    branch: { $in: cashierBranches },
   }).select("_id name");
 
   if (!cashier) {
@@ -444,19 +1035,20 @@ const validateReportSelection = async ({ branch, storeName, cashierId }) => {
     };
   }
 
-  const [branchRecord, existingStores] = await Promise.all([
-    Branch.findOne({ branchName: branch }).select("storeName").lean(),
-    DailyCashReport.distinct("storeName", { branch }),
-  ]);
-  const validStores = new Set(
-    [branchRecord?.storeName || branch, ...existingStores]
-      .filter(Boolean)
+  const assistant = (store.employeeAssignmentDetails || []).find((assignment) =>
+    assignment.employmentStatus === "ACTIVE" &&
+    /assistant\s*manager/i.test(assignment.designation || assignment.employee?.designation || "")
   );
-  if (!validStores.has(storeName)) {
-    return { error: "Select a registered store for this branch." };
-  }
-
-  return { cashier };
+  return {
+    store,
+    cashier,
+    cashierId: cashier._id,
+    cashierEmployeeId: null,
+    storeManagerEmployeeId: store.managerAssignment?.employee?._id || store.managerAssignment?.employee || null,
+    storeManagerName: store.managerAssignment?.name || store.managerAssignment?.employee?.name || "",
+    assistantManagerEmployeeId: assistant?.employee?._id || assistant?.employee || null,
+    assistantManagerName: assistant?.name || assistant?.employee?.name || "",
+  };
 };
 
 const resolveAdvanceEmployees = async (advanceSalary = []) => {
@@ -495,7 +1087,9 @@ const createDailyCashReport = async (req, res) => {
       shift,
       branch,
       storeName,
+      storeId,
       cashierId,
+      cashierEmployeeId,
       cashierName,
       openingCashBalance,
     } = req.body;
@@ -506,18 +1100,33 @@ const createDailyCashReport = async (req, res) => {
       !shift ||
       !branch ||
       !storeName ||
-      !cashierId
+      openingCashBalance == null ||
+      (!cashierId && !cashierEmployeeId)
     ) {
       return res.status(400).json({
         success: false,
         message: "Please provide all required report information",
       });
     }
+    const parsedReportDate = new Date(reportDate);
+    const parsedOpeningCash = Number(openingCashBalance);
+    if (
+      Number.isNaN(parsedReportDate.getTime()) ||
+      !/^\d{2}:\d{2}$/.test(reportTime) ||
+      !["Morning", "Evening", "Full Day"].includes(shift) ||
+      !Number.isFinite(parsedOpeningCash) ||
+      parsedOpeningCash < 0
+    ) {
+      return res.status(400).json({ success: false, message: "Enter a valid report date, time, shift and non-negative opening cash" });
+    }
 
     const selection = await validateReportSelection({
       branch,
       storeName,
+      storeId,
       cashierId,
+      cashierEmployeeId,
+      shift,
     });
     if (selection.error) {
       return res.status(400).json({
@@ -533,7 +1142,7 @@ const createDailyCashReport = async (req, res) => {
       });
     }
 
-    let finalOpeningCash = toNumber(openingCashBalance);
+    let finalOpeningCash = parsedOpeningCash;
     let finalOpeningBalanceSource = "MANUAL";
     let openingBalanceStatus = "PENDING";
 
@@ -545,43 +1154,37 @@ const createDailyCashReport = async (req, res) => {
     });
 
     if (previousReport) {
-      finalOpeningCash = toNumber(previousReport.closingBalance);
+      finalOpeningCash = getCarryForwardClosingAmount(previousReport);
       finalOpeningBalanceSource = "PREVIOUS_CLOSING";
       openingBalanceStatus = "NOT_REQUIRED";
     }
 
     const reportData = {
-      ...req.body,
-      cashierId: selection.cashier._id,
+      reportDate,
+      reportTime,
+      shift,
+      branch,
+      storeName,
+      storeId: selection.store._id,
+      cashierEmployeeId: selection.cashierEmployeeId,
+      cashierId: selection.cashierId,
       cashierName: selection.cashier.name,
+      storeManagerEmployeeId: selection.storeManagerEmployeeId,
+      storeManagerName: selection.storeManagerName,
+      assistantManagerEmployeeId: selection.assistantManagerEmployeeId,
+      assistantManagerName: selection.assistantManagerName,
       advanceSalary: employeeSelection.advanceSalary,
       openingCashBalance: finalOpeningCash,
       openingBalanceSource: finalOpeningBalanceSource,
       openingBalanceStatus,
     };
 
-    // Client cannot control approval fields
-    delete reportData.openingOnlineBalance;
-    delete reportData.openingBalanceApprovedBy;
-    delete reportData.openingBalanceApprovedAt;
-    delete reportData.openingBalanceRejectedBy;
-    delete reportData.openingBalanceRejectedAt;
-    delete reportData.openingBalanceRejectionReason;
-    delete reportData.approvedBy;
-    delete reportData.approvedAt;
-    delete reportData.rejectedBy;
-    delete reportData.rejectedAt;
-    delete reportData.rejectionReason;
-
     const calculatedTotals = calculateReportTotals(reportData);
 
     const report = await DailyCashReport.create({
       ...reportData,
       ...calculatedTotals,
-      status:
-        req.body.status === "DRAFT"
-          ? "DRAFT"
-          : "SUBMITTED",
+      status: "DRAFT",
     });
 
     return res.status(201).json({
@@ -612,6 +1215,9 @@ const getDailyCashReports = async (req, res) => {
       branch,
       storeName,
       reportDate,
+      startDate,
+      endDate,
+      managerName,
     } = req.query;
 
     const filter = {};
@@ -631,6 +1237,22 @@ const getDailyCashReports = async (req, res) => {
     if (reportDate) {
       filter.reportDate = reportDate;
     }
+    if (startDate || endDate) {
+      filter.reportDate = {};
+      if (startDate) {
+        const start = new Date(startDate);
+        if (Number.isNaN(start.getTime())) return res.status(400).json({ success: false, message: "Invalid start date filter" });
+        start.setHours(0, 0, 0, 0);
+        filter.reportDate.$gte = start;
+      }
+      if (endDate) {
+        const end = new Date(endDate);
+        if (Number.isNaN(end.getTime())) return res.status(400).json({ success: false, message: "Invalid end date filter" });
+        end.setHours(23, 59, 59, 999);
+        filter.reportDate.$lte = end;
+      }
+    }
+    if (managerName) filter.storeManagerName = managerName;
 
     if (search) {
       const searchRegex = {
@@ -641,6 +1263,7 @@ const getDailyCashReports = async (req, res) => {
       filter.$or = [
         { storeName: searchRegex },
         { cashierName: searchRegex },
+        { storeManagerName: searchRegex },
         { branch: searchRegex },
       ];
     }
@@ -674,7 +1297,11 @@ const getDailyCashReportById = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const report = await DailyCashReport.findById(id);
+    const report = await DailyCashReport.findById(id)
+      .populate("storeId", "storeName storeCode")
+      .populate("storeManagerEmployeeId", "name employeeId")
+      .populate("assistantManagerEmployeeId", "name employeeId")
+      .populate("cashierEmployeeId", "name employeeId");
 
     if (!report) {
       return res.status(404).json({
@@ -723,25 +1350,34 @@ const updateDailyCashReport = async (req, res) => {
       });
     }
 
-    if (existingReport.status === "APPROVED") {
+    if (!["DRAFT", "REJECTED"].includes(existingReport.status)) {
       return res.status(403).json({
         success: false,
-        message: "Approved reports cannot be modified",
+        message: "Only draft or rejected reports can be modified",
       });
     }
 
-    const updateData = {
-      ...req.body,
-    };
+    const updateData = { ...req.body };
+    [
+      "cashierName",
+      "storeManagerEmployeeId",
+      "storeManagerName",
+      "assistantManagerEmployeeId",
+      "assistantManagerName",
+    ].forEach((field) => delete updateData[field]);
 
     const nextBranch = updateData.branch || existingReport.branch;
     const nextStoreName = updateData.storeName || existingReport.storeName;
-    const nextCashierId = updateData.cashierId || existingReport.cashierId;
-    if (updateData.branch || updateData.storeName || updateData.cashierId) {
+    const nextCashierId = updateData.cashierId ?? existingReport.cashierId;
+    const nextCashierEmployeeId = updateData.cashierEmployeeId ?? existingReport.cashierEmployeeId;
+    if (updateData.branch || updateData.storeName || updateData.storeId || updateData.cashierId || updateData.cashierEmployeeId || updateData.shift) {
       const selection = await validateReportSelection({
         branch: nextBranch,
         storeName: nextStoreName,
+        storeId: updateData.storeId || existingReport.storeId,
         cashierId: nextCashierId,
+        cashierEmployeeId: nextCashierEmployeeId,
+        shift: updateData.shift || existingReport.shift,
       });
       if (selection.error) {
         return res.status(400).json({
@@ -749,8 +1385,14 @@ const updateDailyCashReport = async (req, res) => {
           message: selection.error,
         });
       }
-      updateData.cashierId = selection.cashier._id;
+      updateData.storeId = selection.store._id;
+      updateData.cashierId = selection.cashierId;
+      updateData.cashierEmployeeId = selection.cashierEmployeeId;
       updateData.cashierName = selection.cashier.name;
+      updateData.storeManagerEmployeeId = selection.storeManagerEmployeeId;
+      updateData.storeManagerName = selection.storeManagerName;
+      updateData.assistantManagerEmployeeId = selection.assistantManagerEmployeeId;
+      updateData.assistantManagerName = selection.assistantManagerName;
     }
     if (updateData.advanceSalary) {
       const employeeSelection = await resolveAdvanceEmployees(updateData.advanceSalary);
@@ -779,6 +1421,12 @@ const updateDailyCashReport = async (req, res) => {
       "rejectedBy",
       "rejectedAt",
       "rejectionReason",
+      "sectionData",
+      "sectionProgress",
+      "sectionAudit",
+      "sourceRecords",
+      "submittedBy",
+      "submittedAt",
     ];
 
     protectedFields.forEach((field) => {
@@ -919,6 +1567,13 @@ const approveOpeningBalance = async (req, res) => {
     report.openingBalanceRejectedBy = null;
     report.openingBalanceRejectedAt = null;
     report.openingBalanceRejectionReason = "";
+    report.sectionAudit.push({
+      sectionKey: "opening",
+      changedBy: req.user.userId,
+      changedAt: new Date(),
+      previousData: { openingBalanceStatus: "PENDING" },
+      nextData: { openingBalanceStatus: "APPROVED" },
+    });
 
     await report.save();
 
@@ -1125,10 +1780,23 @@ const approveDailyCashReport = async (req, res) => {
         message: "Only submitted reports can be approved",
       });
     }
+    if (
+      report.sectionProgress?.length &&
+      reportSectionKeys.some((key) => !report.sectionProgress.some((section) => section.key === key && section.status === "COMPLETE"))
+    ) {
+      return res.status(400).json({ success: false, message: "All report sections must be complete before approval" });
+    }
 
     report.status = "APPROVED";
     report.approvedBy = req.user.userId;
     report.approvedAt = new Date();
+    report.sectionAudit.push({
+      sectionKey: "approval",
+      changedBy: req.user.userId,
+      changedAt: new Date(),
+      previousData: { status: "SUBMITTED" },
+      nextData: { status: "APPROVED" },
+    });
 
     await report.save();
 
@@ -1183,6 +1851,13 @@ const rejectDailyCashReport = async (req, res) => {
     report.rejectedBy = req.user.userId;
     report.rejectedAt = new Date();
     report.rejectionReason = rejectionReason.trim();
+    report.sectionAudit.push({
+      sectionKey: "approval",
+      changedBy: req.user.userId,
+      changedAt: new Date(),
+      previousData: { status: "SUBMITTED" },
+      nextData: { status: "REJECTED", rejectionReason: rejectionReason.trim() },
+    });
 
     await report.save();
 
@@ -1214,7 +1889,12 @@ module.exports = {
   approveDailyCashReport,
   rejectDailyCashReport,
   calculateReportTotals,
+  getCarryForwardClosingAmount,
+  buildStoreReportOptions,
   approveOpeningBalance,
   rejectOpeningBalance,
   resubmitOpeningBalance,
+  getDailyCashReportSources,
+  saveDailyCashReportSection,
+  submitDailyCashReport,
 };

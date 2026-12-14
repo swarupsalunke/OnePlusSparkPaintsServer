@@ -20,6 +20,9 @@ const {
   approveOpeningBalance,
   rejectOpeningBalance,
   resubmitOpeningBalance,
+  getDailyCashReportSources,
+  saveDailyCashReportSection,
+  submitDailyCashReport,
 } = require("../../controllers/superadmin/dailyCashReportController");
 
 const authMiddleware = require("../../middleware/authMiddleware");
@@ -62,6 +65,27 @@ router.get(
     "ACCOUNTANT"
   ),
   getDailyCashReports
+);
+
+router.get(
+  "/:id/sources",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "ACCOUNTANT"),
+  getDailyCashReportSources
+);
+
+router.put(
+  "/:id/sections/:sectionKey",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
+  saveDailyCashReportSection
+);
+
+router.post(
+  "/:id/submit",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
+  submitDailyCashReport
 );
 
 // ==========================================

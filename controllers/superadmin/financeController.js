@@ -1,4 +1,13 @@
 const FinanceTransaction = require("../../models/superadmin/financeTransactionModel");
+const Store = require("../../models/superadmin/Store");
+const mongoose = require("mongoose");
+
+const resolveStoreId = async (storeId) => {
+  if (!storeId) return null;
+  if (!mongoose.isValidObjectId(storeId)) return false;
+  const store = await Store.findOne({ _id: storeId, status: "ACTIVE" }).select("_id");
+  return store || false;
+};
 
 // Generate Transaction ID
 const generateTransactionId = async (prefix) => {
@@ -25,6 +34,7 @@ const createIncome = async (req, res) => {
       invoice,
       vendor,
       assignedTo,
+      storeId,
     } = req.body;
 
     if (!description || !category || !account || !amount) {
@@ -33,6 +43,8 @@ const createIncome = async (req, res) => {
         message: "Description, category, account and amount are required",
       });
     }
+    const validStore = await resolveStoreId(storeId);
+    if (validStore === false) return res.status(400).json({ success: false, message: "Select an active store or leave the transaction unassigned" });
 
     const transactionId = await generateTransactionId("INC");
 
@@ -49,6 +61,7 @@ const createIncome = async (req, res) => {
       invoice: invoice || "",
       vendor: vendor || "",
       assignedTo: assignedTo || null,
+      storeId: validStore?._id || null,
     });
 
     res.status(201).json({
@@ -82,6 +95,7 @@ const createExpense = async (req, res) => {
       paymentMode,
       vendor,
       assignedTo,
+      storeId,
     } = req.body;
 
     if (!description || !category || !account || !amount) {
@@ -90,6 +104,8 @@ const createExpense = async (req, res) => {
         message: "Description, category, account and amount are required",
       });
     }
+    const validStore = await resolveStoreId(storeId);
+    if (validStore === false) return res.status(400).json({ success: false, message: "Select an active store or leave the transaction unassigned" });
 
     const transactionId = await generateTransactionId("EXP");
 
@@ -105,6 +121,7 @@ const createExpense = async (req, res) => {
       status: "PENDING",
       vendor: vendor || "",
       assignedTo: assignedTo || null,
+      storeId: validStore?._id || null,
     });
 
     res.status(201).json({
@@ -137,6 +154,7 @@ const createInvoice = async (req, res) => {
       invoice,
       vendor,
       assignedTo,
+      storeId,
     } = req.body;
 
     if (!description || !category || !account || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
@@ -145,6 +163,8 @@ const createInvoice = async (req, res) => {
         message: "Description, category, account and a positive amount are required",
       });
     }
+    const validStore = await resolveStoreId(storeId);
+    if (validStore === false) return res.status(400).json({ success: false, message: "Select an active store or leave the transaction unassigned" });
 
     const transaction = await FinanceTransaction.create({
       transactionId: await generateTransactionId("INV"),
@@ -159,6 +179,7 @@ const createInvoice = async (req, res) => {
       invoice: invoice || "",
       vendor: vendor || "",
       assignedTo: assignedTo || null,
+      storeId: validStore?._id || null,
     });
 
     res.status(201).json({
@@ -185,6 +206,7 @@ const getFinanceTransactions = async (req, res) => {
   try {
     const transactions = await FinanceTransaction.find()
       .populate("assignedTo", "name email")
+      .populate("storeId", "storeName")
       .sort({ date: -1 });
 
     res.status(200).json({
@@ -322,6 +344,8 @@ const getFinanceDashboard = async (req, res) => {
 const updateFinanceTransaction = async (req, res) => {
   try {
     const { id } = req.params;
+    const validStore = await resolveStoreId(req.body.storeId);
+    if (validStore === false) return res.status(400).json({ success: false, message: "Select an active store or leave the transaction unassigned" });
 
     const updatedTransaction =
       await FinanceTransaction.findOneAndUpdate(
@@ -339,6 +363,7 @@ const updateFinanceTransaction = async (req, res) => {
           invoice: req.body.invoice,
           vendor: req.body.vendor,
           assignedTo: req.body.assignedTo || null,
+          storeId: validStore?._id || null,
         },
         {
           returnDocument: "after",

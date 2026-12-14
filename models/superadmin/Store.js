@@ -130,6 +130,26 @@ const bankAccountSchema = new mongoose.Schema(
   { _id: true }
 );
 
+const storeBankDetailsSchema = new mongoose.Schema(
+  {
+    accountHolderName: { type: String, required: true, trim: true },
+    branchName: { type: String, required: true, trim: true },
+    accountNumberEncrypted: { type: String, required: true, select: false },
+    encryptionIv: { type: String, required: true, select: false },
+    encryptionAuthTag: { type: String, required: true, select: false },
+    accountNumberLast4: { type: String, required: true, match: /^\d{4}$/ },
+    ifscCode: { type: String, required: true, trim: true, uppercase: true },
+    upiId: { type: String, trim: true, default: "" },
+    merchantQrPosId: { type: String, trim: true, default: "" },
+    accountType: {
+      type: String,
+      enum: ["CURRENT", "SAVINGS", "CASH_CREDIT", "OTHER"],
+      default: "CURRENT",
+    },
+  },
+  { _id: true }
+);
+
 const storePhotoSchema = new mongoose.Schema(
   {
     name: { type: String, trim: true, default: "" },
@@ -200,6 +220,7 @@ const storeSchema = new mongoose.Schema(
       settlementAccountName: { type: String, trim: true, default: "" },
     },
     bankAccounts: { type: [bankAccountSchema], default: [] },
+    bankDetails: { type: [storeBankDetailsSchema], default: [] },
     tallyIntegration: {
       enabled: { type: Boolean, default: false },
       companyName: { type: String, trim: true, default: "" },

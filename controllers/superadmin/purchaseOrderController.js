@@ -8,6 +8,7 @@ const InboundMaterial = require("../../models/superadmin/InboundMaterial");
 const InventoryStock = require("../../models/superadmin/InventoryStock");
 const StockMovement = require("../../models/superadmin/StockMovement");
 const FinanceTransaction = require("../../models/superadmin/financeTransactionModel");
+const Store = require("../../models/superadmin/Store");
 
 const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
 const isId = (id) => mongoose.isValidObjectId(id);
@@ -34,6 +35,7 @@ const getPurchaseOrders = async (req, res) => {
     const orders = await PurchaseOrder.find()
       .populate("supplier", "supplierCompanyName")
       .populate("purchaseOwner", "name")
+      .populate("storeId", "storeName")
       .populate("items.product", "productName sku")
       .sort({ createdAt: -1 }).lean();
     const ids = orders.map((order) => order._id);
@@ -53,7 +55,7 @@ const getPurchaseOrders = async (req, res) => {
   }
 };
 
-const validateOrder = async ({ supplier, purchaseOwner, items }) => {
+const validateOrder = async ({ supplier, purchaseOwner, items, storeId }) => {
     if (!isId(supplier) || !isId(purchaseOwner) || !Array.isArray(items) || !items.length) {
       throw badRequest("Supplier, purchase owner and at least one item are required");
     }
@@ -65,15 +67,17 @@ const validateOrder = async ({ supplier, purchaseOwner, items }) => {
     }
     const productIds = items.map((item) => String(item.product));
     if (new Set(productIds).size !== productIds.length) throw badRequest("Each product may only appear once");
-    const [supplierDoc, owner, products] = await Promise.all([
+    const [supplierDoc, owner, products, store] = await Promise.all([
       Supplier.findById(supplier), User.findById(purchaseOwner),
       Product.find({ _id: { $in: productIds } }).select("_id"),
+      storeId ? Store.findOne({ _id: storeId, status: "ACTIVE" }).select("_id") : null,
     ]);
+    if (storeId && !store) throw badRequest("Select an active store or leave the purchase order unassigned");
     if (!supplierDoc) throw badRequest("Supplier not found");
     if (!owner || ["DEALER", "PAINTER"].includes(owner.role)) throw badRequest("Purchase owner must be an internal user");
     if (products.length !== items.length) throw badRequest("One or more products were not found");
     return {
-      supplier, purchaseOwner,
+      supplier, purchaseOwner, storeId: store?._id || null,
       items: items.map((item) => ({
         product: item.product, quantity: Number(item.quantity), unit: item.unit.trim(), unitPrice: Number(item.unitPrice),
       })),
@@ -202,6 +206,7 @@ const createBill = async (req, res) => {
       await bill.save({ session });
       await FinanceTransaction.create([{
         _id: transactionId, transactionId: numberId("PB", transactionId),
+        storeId: order.storeId || null,
         purchaseBill: billId, type: "PENDING_PAYMENT", date: billDate,
         description: `Purchase bill ${billNumber.trim()} for ${order.orderNumber}`,
         category: "Purchase", account: account.trim(), amount: Number(amount), paymentMode: "NA",

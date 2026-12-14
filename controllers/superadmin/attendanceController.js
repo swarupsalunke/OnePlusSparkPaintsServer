@@ -1,6 +1,7 @@
 
 import Attendance from "../../models/superadmin/attendanceModel.js";
 import Employee from "../../models/superadmin/employeeModel.js";
+import Store from "../../models/superadmin/Store.js";
 
 // Mark or update attendance
 export const markAttendance = async (req, res) => {
@@ -43,6 +44,17 @@ export const markAttendance = async (req, res) => {
 
         attendanceDate.setUTCHours(0, 0, 0, 0);
 
+        const assignedStores = await Store.find({
+            status: "ACTIVE",
+            $or: [
+                { "managerAssignment.employee": employeeExists._id },
+                { "cashierAssignment.primary": employeeExists._id },
+                { "cashierAssignment.alternate": employeeExists._id },
+                { employeeAssignmentDetails: { $elemMatch: { employee: employeeExists._id, employmentStatus: "ACTIVE" } } },
+            ],
+        }).select("_id").lean();
+        const storeId = assignedStores.length === 1 ? assignedStores[0]._id : null;
+
         const attendance = await Attendance.findOneAndUpdate(
             {
                 employee,
@@ -54,6 +66,7 @@ export const markAttendance = async (req, res) => {
                     checkIn: checkIn || "",
                     checkOut: checkOut || "",
                     remarks: remarks || "",
+                    storeId,
                 },
             },
             {

@@ -11,6 +11,7 @@ const itemSchema = new mongoose.Schema({
 const purchaseOrderSchema = new mongoose.Schema({
   orderNumber: { type: String, required: true, unique: true },
   orderDate: { type: Date, required: true, default: Date.now },
+  storeId: { type: mongoose.Schema.Types.ObjectId, ref: "Store", default: null, index: true },
   supplier: { type: mongoose.Schema.Types.ObjectId, ref: "SupplierVendor", required: true },
   purchaseOwner: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
   items: {

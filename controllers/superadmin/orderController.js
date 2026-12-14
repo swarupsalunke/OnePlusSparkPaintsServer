@@ -1,8 +1,10 @@
 const Order = require("../../models/superadmin/Order");
 const Product = require("../../models/superadmin/Product");
 const User = require("../../models/superadmin/User");
+const Store = require("../../models/superadmin/Store");
 const mongoose = require("mongoose");
 const { calculateOrderItems } = require("../../utils/orderPricing");
+const storeOrderTypes = ["Retail Order", "Shop Order"];
 
 const validOrderProducts = async (items) => {
     const ids = [...new Set(items.map((item) => String(item.product)))];
@@ -10,13 +12,21 @@ const validOrderProducts = async (items) => {
     return await Product.countDocuments({ _id: { $in: ids } }) === ids.length;
 };
 
+const validateStoreId = async (storeId) => {
+    if (!storeId) return null;
+    if (!mongoose.isValidObjectId(storeId)) return false;
+    const store = await Store.findOne({ _id: storeId, status: "ACTIVE" }).select("_id");
+    return store || false;
+};
+
 const getOrderOptions = async (_req, res) => {
     try {
-        const [users, products] = await Promise.all([
+        const [users, products, stores] = await Promise.all([
             User.find({ role: { $in: ["DEALER", "SALES_EXECUTIVE"] } }).select("name role").lean(),
             Product.find().select("productName sku packingSize baseType variantFamily stockQuantity").lean(),
+            Store.find({ status: "ACTIVE" }).select("storeName storeCode").sort({ storeName: 1 }).lean(),
         ]);
-        return res.json({ success: true, users, products });
+        return res.json({ success: true, users, products, stores });
     } catch (error) {
         console.error("Fetch order options error:", error);
         return res.status(500).json({ success: false, message: "Failed to fetch order options" });
@@ -46,7 +56,20 @@ const createOrder = async (req, res) => {
             status,
             paymentStatus,
             quotationTerms,
+            storeId,
         } = req.body;
+        if (storeOrderTypes.includes(orderType) !== Boolean(storeId)) {
+            return res.status(400).json({
+                success: false,
+                message: storeOrderTypes.includes(orderType)
+                    ? "Select a store for retail and shop orders"
+                    : "Store assignment is only available for retail and shop orders",
+            });
+        }
+        const validStore = await validateStoreId(storeId);
+        if (validStore === false) {
+            return res.status(400).json({ success: false, message: "Select an active store or leave the store unassigned" });
+        }
 
         const lastOrder = await Order.findOne({ orderNumber: { $regex: /^ORD-\d+$/ } })
             .sort({ createdAt: -1 });
@@ -74,6 +97,7 @@ const createOrder = async (req, res) => {
             status,
             paymentStatus,
             quotationTerms,
+            storeId: validStore?._id || null,
         });
 
         res.status(201).json({
@@ -157,6 +181,7 @@ const getOrders = async (req, res) => {
         let query = Order.find(filter)
             .populate("dealer", "name email phone")
             .populate("salesExecutive", "name email")
+            .populate("storeId", "storeName")
             .populate("items.product", "productName sku packingSize baseType mrp discountPrice")
             .populate("approval.approvedBy", "name role")
             .sort({
@@ -222,6 +247,7 @@ const getOrderById = async (req, res) => {
         const order = await Order.findById(req.params.id)
             .populate("dealer", "name email phone")
             .populate("salesExecutive", "name email")
+            .populate("storeId", "storeName")
             .populate("items.product", "productName sku packingSize baseType mrp discountPrice")
             .populate("approval.approvedBy", "name role");
 
@@ -254,11 +280,18 @@ const getOrderById = async (req, res) => {
 // ==========================================
 
 const updateOrder = async (req, res) => {
-    const allowedFields = ["dealer", "salesExecutive", "orderType", "items", "totalAmount", "status", "paymentStatus", "quotationTerms"];
+    const allowedFields = ["dealer", "salesExecutive", "orderType", "items", "totalAmount", "status", "paymentStatus", "quotationTerms", "storeId"];
     if (Object.keys(req.body).some((key) => !allowedFields.includes(key))) {
         return res.status(400).json({ success: false, message: "Unsupported order field" });
     }
     let update = Object.fromEntries(Object.entries(req.body).filter(([key]) => key !== "status"));
+    if (Object.prototype.hasOwnProperty.call(update, "storeId")) {
+        const validStore = await validateStoreId(update.storeId);
+        if (validStore === false) {
+            return res.status(400).json({ success: false, message: "Select an active store or leave the store unassigned" });
+        }
+        update.storeId = validStore?._id || null;
+    }
     if (Object.prototype.hasOwnProperty.call(req.body, "items")) {
         try {
             update = { ...update, ...calculateOrderItems(req.body.items) };
@@ -274,6 +307,16 @@ const updateOrder = async (req, res) => {
         if (req.body.status && req.body.status !== existing.status) {
             return res.status(400).json({ success: false, message: "Change status using the order status action" });
         }
+        const nextOrderType = update.orderType || existing.orderType;
+        const nextStoreId = Object.prototype.hasOwnProperty.call(update, "storeId")
+            ? update.storeId
+            : existing.storeId;
+        if (storeOrderTypes.includes(nextOrderType) && !nextStoreId) {
+            return res.status(400).json({ success: false, message: "Select a store for retail and shop orders" });
+        }
+        if (!storeOrderTypes.includes(nextOrderType) && nextStoreId) {
+            update.storeId = null;
+        }
         const normalizeItems = (items) => items.map((item) => ({
             product: String(item.product), quantity: Number(item.quantity), price: item.price == null ? null : Number(item.price),
         }));
@@ -281,7 +324,7 @@ const updateOrder = async (req, res) => {
             paymentTerms: value?.paymentTerms || "", deliveryTerms: value?.deliveryTerms || "",
             validityDays: Number(value?.validityDays || 0), notes: value?.notes || "",
         });
-        const changed = ["dealer", "salesExecutive", "orderType"].some((key) =>
+        const changed = ["dealer", "salesExecutive", "orderType", "storeId"].some((key) =>
             Object.prototype.hasOwnProperty.call(update, key) && String(update[key] || "") !== String(existing[key] || "")
         ) || (update.items && JSON.stringify(normalizeItems(update.items)) !== JSON.stringify(normalizeItems(existing.items))) ||
             (update.quotationTerms && JSON.stringify(terms(update.quotationTerms)) !== JSON.stringify(terms(existing.quotationTerms)));

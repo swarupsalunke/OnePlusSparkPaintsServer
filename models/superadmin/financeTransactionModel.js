@@ -7,6 +7,12 @@ const financeTransactionSchema = new mongoose.Schema(
       ref: "PurchaseBill",
       default: null,
     },
+    storeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Store",
+      default: null,
+      index: true,
+    },
     transactionId: {
       type: String,
       unique: true,
