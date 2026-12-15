@@ -4,6 +4,7 @@ const router = express.Router();
 
 const {
   getPriceProducts,
+  reservePriceId,
   createPrice,
   updatePrice,
   deletePrice,
@@ -119,6 +120,13 @@ router.delete(
 
 
 // CREATE PRICE REVISION
+
+router.post(
+  "/reserve-id",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
+  reservePriceId
+);
 
 router.post(
   "/",

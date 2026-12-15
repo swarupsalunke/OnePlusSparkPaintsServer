@@ -7,6 +7,7 @@ const { createOrder, updateOrder } = require("../controllers/superadmin/orderCon
 const { createProduct, updateProduct } = require("../controllers/superadmin/productController");
 const Order = require("../models/superadmin/Order");
 const Product = require("../models/superadmin/Product");
+const BusinessIdReservation = require("../models/superadmin/BusinessIdReservation");
 
 const row = {
   orderKey: "A",
@@ -127,7 +128,7 @@ test("product master stores configured variants and leaves legacy bases unspecif
   await assert.rejects(invalid.validate(), /baseType/);
 });
 
-test("product master create and update preserve variant configuration", async () => {
+test("product master create and update preserve variant configuration", async (t) => {
   const originals = { findOne: Product.findOne, create: Product.create, update: Product.findByIdAndUpdate };
   const response = () => ({
     status(code) { this.statusCode = code; return this; },
@@ -135,12 +136,14 @@ test("product master create and update preserve variant configuration", async ()
   });
   let saved;
   try {
+    t.mock.method(BusinessIdReservation, "findOneAndUpdate", async () => ({ value: "PRD001" }));
     Product.findOne = async () => null;
     Product.create = async (value) => { saved = value; return value; };
     Product.findByIdAndUpdate = async (_id, value) => { saved = value; return value; };
     const body = {
       productName: "Classic", sku: "CLASSIC", category: "Emulsion", group: "Paints",
       company: "Brand", packingSize: "1 L", mrp: 100, variantFamily: "Classic", baseType: "White",
+      reservationToken: "a".repeat(64),
     };
     const created = response();
     await createProduct({ body }, created);

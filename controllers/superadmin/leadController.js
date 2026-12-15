@@ -1,7 +1,26 @@
 const Lead = require("../../models/superadmin/Lead");
 const User = require("../../models/superadmin/User");
+const { reserveBusinessId, claimBusinessId, releaseBusinessId } = require("../../utils/businessIds");
+
+const leadIdOptions = { namespace: "lead", prefix: "LED", model: Lead, field: "leadNumber" };
+
+const reserveLeadId = async (req, res) => {
+  try {
+    const reservation = await reserveBusinessId(leadIdOptions);
+    res.set("Cache-Control", "no-store");
+    return res.status(201).json({
+      success: true,
+      leadNumber: reservation.value,
+      reservationToken: reservation.token,
+    });
+  } catch (error) {
+    console.error("Reserve lead ID error:", error);
+    return res.status(500).json({ success: false, message: "Failed to reserve lead ID" });
+  }
+};
 
 const createLead = async (req, res) => {
+  let claimedToken;
   try {
     const {
       leadName,
@@ -11,27 +30,8 @@ const createLead = async (req, res) => {
       status,
       assignedTo,
       territory,
+      reservationToken,
     } = req.body;
-
-    // Generate Lead Number
-    const lastLead = await Lead.findOne()
-      .sort({ createdAt: -1 })
-      .select("leadNumber");
-
-    let nextNumber = 1;
-
-    if (lastLead?.leadNumber) {
-      const numberPart = parseInt(
-        lastLead.leadNumber.split("-").pop(),
-        10
-      );
-
-      if (!isNaN(numberPart)) {
-        nextNumber = numberPart + 1;
-      }
-    }
-
-    const leadNumber = `LD-${String(nextNumber).padStart(3, "0")}`;
 
     // Check assigned user
     if (assignedTo) {
@@ -48,8 +48,20 @@ const createLead = async (req, res) => {
       }
     }
 
+    const token = reservationToken === undefined
+      ? (await reserveBusinessId(leadIdOptions)).token
+      : reservationToken;
+    if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) {
+      return res.status(400).json({ success: false, message: "Invalid lead ID reservation" });
+    }
+    const reservation = await claimBusinessId(leadIdOptions.namespace, token);
+    if (!reservation) {
+      return res.status(409).json({ success: false, message: "Lead ID reservation is unavailable" });
+    }
+    claimedToken = token;
+
     const lead = await Lead.create({
-      leadNumber,
+      leadNumber: reservation.value,
       leadName,
       companyName,
       mobile,
@@ -58,6 +70,7 @@ const createLead = async (req, res) => {
       assignedTo: assignedTo || null,
       territory,
     });
+    claimedToken = undefined;
 
     res.status(201).json({
       success: true,
@@ -65,6 +78,13 @@ const createLead = async (req, res) => {
       lead,
     });
   } catch (error) {
+    if (claimedToken) {
+      try {
+        await releaseBusinessId(leadIdOptions.namespace, claimedToken);
+      } catch (releaseError) {
+        console.error("Release lead ID reservation error:", releaseError);
+      }
+    }
     console.error("Create lead error:", error);
 
     res.status(500).json({
@@ -321,6 +341,7 @@ const deleteLead = async (req, res) => {
 
 
 module.exports = {
+  reserveLeadId,
   createLead,
   getAllLeads,
   getLeadById,

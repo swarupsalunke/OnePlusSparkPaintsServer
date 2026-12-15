@@ -6,11 +6,13 @@ const {
   createIncome,
   createExpense,
   createInvoice,
+  reserveInvoiceId,
   getFinanceTransactions,
   getFinanceDashboard,
   updateFinanceTransaction,
   deleteFinanceTransaction,
 } = require("../../controllers/superadmin/financeController");
+const authMiddleware = require("../../middleware/authMiddleware");
 
 // Finance Dashboard
 router.get("/dashboard", getFinanceDashboard);
@@ -25,6 +27,7 @@ router.post("/income", createIncome);
 router.post("/expense", createExpense);
 
 // Invoice
+router.post("/invoice/reserve-id", authMiddleware, reserveInvoiceId);
 router.post("/invoice", createInvoice);
 
 // Update Transaction

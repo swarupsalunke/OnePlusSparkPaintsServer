@@ -1,5 +1,19 @@
 const ManufacturingBatch = require("../../models/superadmin/ManufacturingBatch");
 const Product = require("../../models/superadmin/Product");
+const { reserveBusinessId, claimBusinessId, releaseBusinessId } = require("../../utils/businessIds");
+
+const batchIdOptions = { namespace: "manufacturing-batch", prefix: "BAT", model: ManufacturingBatch, field: "batchNumber" };
+
+const reserveBatchId = async (req, res) => {
+  try {
+    const reservation = await reserveBusinessId(batchIdOptions);
+    res.set("Cache-Control", "no-store");
+    return res.status(201).json({ success: true, batchNumber: reservation.value, reservationToken: reservation.token });
+  } catch (error) {
+    console.error("Reserve batch ID error:", error);
+    return res.status(500).json({ success: false, message: "Failed to reserve batch number" });
+  }
+};
 
 // ======================================================
 // GET BATCH STATISTICS
@@ -61,9 +75,10 @@ const getBatchStats = async (req, res) => {
 // ======================================================
 
 const createBatch = async (req, res) => {
+  let claimedToken;
   try {
     const {
-      batchNumber,
+      reservationToken,
       batchDate,
       batchName,
       product,
@@ -84,7 +99,6 @@ const createBatch = async (req, res) => {
 
     // Required fields
     if (
-      !batchNumber ||
       !batchDate ||
       !batchName ||
       !product ||
@@ -126,21 +140,20 @@ const createBatch = async (req, res) => {
       });
     }
 
-    // Check duplicate batch number
-    const existingBatch =
-      await ManufacturingBatch.findOne({
-        batchNumber,
-      });
-
-    if (existingBatch) {
-      return res.status(400).json({
-        success: false,
-        message: "Batch number already exists",
-      });
+    const token = reservationToken === undefined
+      ? (await reserveBusinessId(batchIdOptions)).token
+      : reservationToken;
+    if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) {
+      return res.status(400).json({ success: false, message: "Invalid batch number reservation" });
     }
+    const reservation = await claimBusinessId(batchIdOptions.namespace, token);
+    if (!reservation) {
+      return res.status(409).json({ success: false, message: "Batch number reservation is unavailable" });
+    }
+    claimedToken = token;
 
     const batch = await ManufacturingBatch.create({
-      batchNumber,
+      batchNumber: reservation.value,
       batchDate,
       batchName,
       product,
@@ -166,6 +179,7 @@ const createBatch = async (req, res) => {
       labQualityControl:
         labQualityControl || {},
     });
+    claimedToken = undefined;
 
     const populatedBatch =
       await ManufacturingBatch.findById(
@@ -186,6 +200,13 @@ const createBatch = async (req, res) => {
       batch: populatedBatch,
     });
   } catch (error) {
+    if (claimedToken) {
+      try {
+        await releaseBusinessId(batchIdOptions.namespace, claimedToken);
+      } catch (releaseError) {
+        console.error("Release batch ID reservation error:", releaseError);
+      }
+    }
     console.error(
       "Create manufacturing batch error:",
       error
@@ -706,6 +727,7 @@ const deleteBatch = async (req, res) => {
 // ======================================================
 
 module.exports = {
+  reserveBatchId,
   getBatchStats,
   createBatch,
   getBatches,

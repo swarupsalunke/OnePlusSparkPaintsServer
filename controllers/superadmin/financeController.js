@@ -1,6 +1,20 @@
 const FinanceTransaction = require("../../models/superadmin/financeTransactionModel");
 const Store = require("../../models/superadmin/Store");
 const mongoose = require("mongoose");
+const { reserveBusinessId, claimBusinessId, releaseBusinessId } = require("../../utils/businessIds");
+
+const invoiceIdOptions = { namespace: "invoice", prefix: "INV", model: FinanceTransaction, field: "transactionId" };
+
+const reserveInvoiceId = async (req, res) => {
+  try {
+    const reservation = await reserveBusinessId(invoiceIdOptions);
+    res.set("Cache-Control", "no-store");
+    return res.status(201).json({ success: true, invoiceId: reservation.value, reservationToken: reservation.token });
+  } catch (error) {
+    console.error("Reserve invoice ID error:", error);
+    return res.status(500).json({ success: false, message: "Failed to reserve invoice ID" });
+  }
+};
 
 const resolveStoreId = async (storeId) => {
   if (!storeId) return null;
@@ -144,6 +158,7 @@ const createExpense = async (req, res) => {
 // CREATE INVOICE
 // ===============================
 const createInvoice = async (req, res) => {
+  let claimedToken;
   try {
     const {
       date,
@@ -155,6 +170,7 @@ const createInvoice = async (req, res) => {
       vendor,
       assignedTo,
       storeId,
+      reservationToken,
     } = req.body;
 
     if (!description || !category || !account || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
@@ -166,8 +182,20 @@ const createInvoice = async (req, res) => {
     const validStore = await resolveStoreId(storeId);
     if (validStore === false) return res.status(400).json({ success: false, message: "Select an active store or leave the transaction unassigned" });
 
+    const token = reservationToken === undefined
+      ? (await reserveBusinessId(invoiceIdOptions)).token
+      : reservationToken;
+    if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) {
+      return res.status(400).json({ success: false, message: "Invalid invoice ID reservation" });
+    }
+    const reservation = await claimBusinessId(invoiceIdOptions.namespace, token);
+    if (!reservation) {
+      return res.status(409).json({ success: false, message: "Invoice ID reservation is unavailable" });
+    }
+    claimedToken = token;
+
     const transaction = await FinanceTransaction.create({
-      transactionId: await generateTransactionId("INV"),
+      transactionId: reservation.value,
       type: "INVOICE",
       date: date || new Date(),
       description,
@@ -181,6 +209,7 @@ const createInvoice = async (req, res) => {
       assignedTo: assignedTo || null,
       storeId: validStore?._id || null,
     });
+    claimedToken = undefined;
 
     res.status(201).json({
       success: true,
@@ -188,6 +217,13 @@ const createInvoice = async (req, res) => {
       transaction,
     });
   } catch (error) {
+    if (claimedToken) {
+      try {
+        await releaseBusinessId(invoiceIdOptions.namespace, claimedToken);
+      } catch (releaseError) {
+        console.error("Release invoice ID reservation error:", releaseError);
+      }
+    }
     console.error("Create invoice error:", error);
 
     res.status(500).json({
@@ -351,7 +387,6 @@ const updateFinanceTransaction = async (req, res) => {
       await FinanceTransaction.findOneAndUpdate(
         { _id: id, purchaseBill: null },
         {
-          transactionId: req.body.transactionId,
           type: req.body.type,
           date: req.body.date,
           description: req.body.description,
@@ -432,6 +467,7 @@ const deleteFinanceTransaction = async (req, res) => {
 
 
 module.exports = {
+  reserveInvoiceId,
   createIncome,
   createExpense,
   createInvoice,

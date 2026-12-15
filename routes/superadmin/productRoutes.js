@@ -4,6 +4,7 @@ const router = express.Router();
 
 const {
   createProduct,
+  reserveProductId,
   getProducts,
   getProductById,
   getProductStats,
@@ -36,6 +37,13 @@ router.post(
 // ==========================================
 // CREATE PRODUCT
 // ==========================================
+
+router.post(
+  "/reserve-id",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
+  reserveProductId
+);
 
 router.post(
   "/",

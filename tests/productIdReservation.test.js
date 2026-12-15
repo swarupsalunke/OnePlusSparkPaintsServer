@@ -1,0 +1,52 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const Product = require("../models/superadmin/Product");
+const Counter = require("../models/superadmin/BusinessIdCounter");
+const Reservation = require("../models/superadmin/BusinessIdReservation");
+const { reserveProductId, createProduct, updateProduct } = require("../controllers/superadmin/productController");
+
+const response = () => ({
+  set() { return this; },
+  status(code) { this.statusCode = code; return this; },
+  json(body) { this.body = body; return this; },
+});
+
+test("product SKU is reserved by the backend and cannot be changed on edit", async (t) => {
+  let sequence = 0;
+  const reservations = new Map();
+  t.mock.method(Product, "find", () => ({ select: () => ({ lean: async () => [{ sku: "PRD007" }] }) }));
+  t.mock.method(Counter, "updateOne", async (_filter, update) => { sequence = Math.max(sequence, update.$max.sequence); });
+  t.mock.method(Counter, "findOneAndUpdate", async () => ({ sequence: ++sequence }));
+  t.mock.method(Reservation, "create", async (record) => { reservations.set(record._id, record); });
+  t.mock.method(Reservation, "findOneAndUpdate", async (filter) => {
+    const record = reservations.get(filter._id);
+    if (!record || record.claimed) return null;
+    record.claimed = true;
+    return record;
+  });
+  t.mock.method(Product, "create", async (product) => product);
+  const reserved = response();
+  await reserveProductId({}, reserved);
+  const body = {
+    productName: "Paint", sku: "MANUAL", category: "Paint", group: "Paints",
+    company: "Brand", packingSize: "1L", mrp: 100, baseType: "White",
+    reservationToken: reserved.body.reservationToken,
+  };
+  const saved = response();
+  await createProduct({ body }, saved);
+  assert.equal(saved.body.product.sku, "PRD008");
+  assert.equal(saved.body.product.baseType, "White");
+  const replay = response();
+  await createProduct({ body }, replay);
+  assert.equal(replay.statusCode, 409);
+
+  let update;
+  t.mock.method(Product, "findByIdAndUpdate", async (_id, data) => {
+    update = data;
+    return { sku: "EXISTING-SKU", ...data };
+  });
+  const edited = response();
+  await updateProduct({ params: { id: "product" }, body: { sku: "OTHER", productName: "Updated" } }, edited);
+  assert.equal(edited.body.product.sku, "EXISTING-SKU");
+  assert.equal(Object.hasOwn(update, "sku"), false);
+});

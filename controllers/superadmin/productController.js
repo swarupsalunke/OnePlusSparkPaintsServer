@@ -5,12 +5,27 @@ const Order = require("../../models/superadmin/Order");
 const DealerOrder = require("../../models/dealer/DealerOrder");
 const SalesOrder = require("../../models/salesExecutive/SalesOrder");
 const ManufacturingBatch = require("../../models/superadmin/ManufacturingBatch");
+const { reserveBusinessId, claimBusinessId, releaseBusinessId } = require("../../utils/businessIds");
+
+const productIdOptions = { namespace: "product", prefix: "PRD", model: Product, field: "sku" };
+
+const reserveProductId = async (req, res) => {
+  try {
+    const reservation = await reserveBusinessId(productIdOptions);
+    res.set("Cache-Control", "no-store");
+    return res.status(201).json({ success: true, sku: reservation.value, reservationToken: reservation.token });
+  } catch (error) {
+    console.error("Reserve product ID error:", error);
+    return res.status(500).json({ success: false, message: "Failed to reserve product SKU" });
+  }
+};
 
 const createProduct = async (req, res) => {
+  let claimedToken;
   try {
     const {
       productName,
-      sku,
+      reservationToken,
       barcode,
       category,
       subCategory,
@@ -32,7 +47,6 @@ const createProduct = async (req, res) => {
     // Check required fields
     if (
       !productName ||
-      !sku ||
       !category ||
       !group ||
       !companyName ||
@@ -60,18 +74,17 @@ const createProduct = async (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid product base" });
     }
 
-    // Check duplicate SKU
-    const existingProduct = await Product.findOne({
-      sku,
-    });
-
-    if (existingProduct) {
-      return res.status(400).json({
-        success: false,
-        message:
-          "Product with this SKU already exists",
-      });
+    const token = reservationToken === undefined
+      ? (await reserveBusinessId(productIdOptions)).token
+      : reservationToken;
+    if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) {
+      return res.status(400).json({ success: false, message: "Invalid product SKU reservation" });
     }
+    const reservation = await claimBusinessId(productIdOptions.namespace, token);
+    if (!reservation) {
+      return res.status(409).json({ success: false, message: "Product SKU reservation is unavailable" });
+    }
+    claimedToken = token;
 
     // Product image
     const image = req.file?.path || "";
@@ -79,7 +92,7 @@ const createProduct = async (req, res) => {
     // Create product
     const product = await Product.create({
       productName,
-      sku,
+      sku: reservation.value,
       barcode,
       category,
       subCategory,
@@ -105,6 +118,7 @@ const createProduct = async (req, res) => {
         : saleEnabled === true || saleEnabled === "true",
       image,
     });
+    claimedToken = undefined;
 
     res.status(201).json({
       success: true,
@@ -112,6 +126,13 @@ const createProduct = async (req, res) => {
       product,
     });
   } catch (error) {
+    if (claimedToken) {
+      try {
+        await releaseBusinessId(productIdOptions.namespace, claimedToken);
+      } catch (releaseError) {
+        console.error("Release product ID reservation error:", releaseError);
+      }
+    }
     console.error(
       "Create product error:",
       error
@@ -270,6 +291,7 @@ const updateProduct = async (
     const updateData = {
       ...req.body,
     };
+    delete updateData.sku;
 
     if (updateData.baseType !== undefined &&
       !Product.schema.path("baseType").enumValues.includes(updateData.baseType)) {
@@ -670,6 +692,7 @@ const deleteProduct = async (
 // ==========================================
 
 module.exports = {
+  reserveProductId,
   createProduct,
   getProducts,
   getProductById,

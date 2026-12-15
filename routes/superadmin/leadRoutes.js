@@ -1,7 +1,9 @@
 const express = require("express");
+const authMiddleware = require("../../middleware/authMiddleware");
 
 const {
   createLead,
+  reserveLeadId,
   getAllLeads,
   getLeadById,
   updateLead,
@@ -9,6 +11,8 @@ const {
 } = require("../../controllers/superadmin/leadController");
 
 const router = express.Router();
+
+router.post("/reserve-id", authMiddleware, reserveLeadId);
 
 
 // ==========================================

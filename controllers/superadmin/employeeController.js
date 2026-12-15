@@ -1,7 +1,26 @@
 const Employee = require("../../models/superadmin/employeeModel");
+const { reserveBusinessId, claimBusinessId, releaseBusinessId } = require("../../utils/businessIds");
+
+const employeeIdOptions = { namespace: "employee", prefix: "EMP", model: Employee, field: "employeeId" };
+
+exports.reserveEmployeeId = async (req, res) => {
+  try {
+    const reservation = await reserveBusinessId(employeeIdOptions);
+    res.set("Cache-Control", "no-store");
+    return res.status(201).json({
+      success: true,
+      employeeId: reservation.value,
+      reservationToken: reservation.token,
+    });
+  } catch (error) {
+    console.error("Reserve employee ID error:", error);
+    return res.status(500).json({ success: false, message: "Failed to reserve employee ID" });
+  }
+};
 
 // Create Employee
 exports.createEmployee = async (req, res) => {
+  let claimedToken;
   try {
     const {
       name,
@@ -13,6 +32,7 @@ exports.createEmployee = async (req, res) => {
       employmentType,
       status,
       joiningDate,
+      reservationToken,
     } = req.body;
 
     if (!name || !email || !mobile) {
@@ -33,7 +53,20 @@ exports.createEmployee = async (req, res) => {
       });
     }
 
+    const token = reservationToken === undefined
+      ? (await reserveBusinessId(employeeIdOptions)).token
+      : reservationToken;
+    if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) {
+      return res.status(400).json({ success: false, message: "Invalid employee ID reservation" });
+    }
+    const reservation = await claimBusinessId(employeeIdOptions.namespace, token);
+    if (!reservation) {
+      return res.status(409).json({ success: false, message: "Employee ID reservation is unavailable" });
+    }
+    claimedToken = token;
+
     const employee = await Employee.create({
+      employeeId: reservation.value,
       name,
       department,
       designation,
@@ -44,6 +77,7 @@ exports.createEmployee = async (req, res) => {
       status,
       joiningDate,
     });
+    claimedToken = undefined;
 
     res.status(201).json({
       success: true,
@@ -51,6 +85,13 @@ exports.createEmployee = async (req, res) => {
       employee,
     });
   } catch (error) {
+    if (claimedToken) {
+      try {
+        await releaseBusinessId(employeeIdOptions.namespace, claimedToken);
+      } catch (releaseError) {
+        console.error("Release employee ID reservation error:", releaseError);
+      }
+    }
     console.error("Create employee error:", error);
 
     res.status(500).json({

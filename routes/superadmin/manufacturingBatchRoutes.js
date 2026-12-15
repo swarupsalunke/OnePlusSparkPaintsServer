@@ -4,6 +4,7 @@ const router = express.Router();
 
 const {
   getBatchStats,
+  reserveBatchId,
   createBatch,
   getBatches,
   getBatchById,
@@ -60,6 +61,13 @@ router.get(
 );
 
 // CREATE BATCH
+router.post(
+  "/reserve-id",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
+  reserveBatchId
+);
+
 router.post(
   "/",
   authMiddleware,

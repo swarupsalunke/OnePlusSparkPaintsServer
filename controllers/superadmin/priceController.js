@@ -7,6 +7,20 @@ const PRICE_LIST_TYPES = new Set([
 ]);
 const Product = require("../../models/superadmin/Product");
 const User = require("../../models/superadmin/User");
+const { reserveBusinessId, claimBusinessId, releaseBusinessId } = require("../../utils/businessIds");
+
+const priceIdOptions = { namespace: "price-list", prefix: "PL", model: Price, field: "listCode" };
+
+const reservePriceId = async (req, res) => {
+  try {
+    const reservation = await reserveBusinessId(priceIdOptions);
+    res.set("Cache-Control", "no-store");
+    return res.status(201).json({ success: true, listCode: reservation.value, reservationToken: reservation.token });
+  } catch (error) {
+    console.error("Reserve price list code error:", error);
+    return res.status(500).json({ success: false, message: "Failed to reserve price list code" });
+  }
+};
 
 const roundMoney = (value) =>
   Math.round((Number(value) + Number.EPSILON) * 100) / 100;
@@ -179,10 +193,11 @@ const getPriceProducts = async (req, res) => {
 // ======================================================
 
 const createPrice = async (req, res) => {
+  let claimedToken;
   try {
     const {
       listName,
-      listCode,
+      reservationToken,
       company,
       priceType,
       customerScope,
@@ -250,12 +265,6 @@ const createPrice = async (req, res) => {
       return res.status(400).json({ success: false, message: "Selected customer scope requires at least one customer" });
     }
 
-    const resolvedListCode = listCode || `PL-${Date.now().toString().slice(-8)}`;
-    const existingCode = await Price.findOne({ listCode: resolvedListCode });
-    if (existingCode) {
-      return res.status(409).json({ success: false, message: "Price list code already exists" });
-    }
-
     const mrp = Number(packMrp ?? basePrice);
     const rate = Number(listRate ?? basePrice);
     const gst = Number(gstPercent || 0);
@@ -285,9 +294,21 @@ const createPrice = async (req, res) => {
       }
     }
 
+    const token = reservationToken === undefined
+      ? (await reserveBusinessId(priceIdOptions)).token
+      : reservationToken;
+    if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) {
+      return res.status(400).json({ success: false, message: "Invalid price list code reservation" });
+    }
+    const reservation = await claimBusinessId(priceIdOptions.namespace, token);
+    if (!reservation) {
+      return res.status(409).json({ success: false, message: "Price list code reservation is unavailable" });
+    }
+    claimedToken = token;
+
     const price = await Price.create({
       listName,
-      listCode: resolvedListCode,
+      listCode: reservation.value,
       company,
       priceType: priceType || priceListTypes[0],
       customerScope: customerScope || "ALL_ELIGIBLE",
@@ -340,6 +361,7 @@ const createPrice = async (req, res) => {
         reason: revisionReason,
       }],
     });
+    claimedToken = undefined;
 
     res.status(201).json({
       success: true,
@@ -347,6 +369,13 @@ const createPrice = async (req, res) => {
       price,
     });
   } catch (error) {
+    if (claimedToken) {
+      try {
+        await releaseBusinessId(priceIdOptions.namespace, claimedToken);
+      } catch (releaseError) {
+        console.error("Release price list code reservation error:", releaseError);
+      }
+    }
     console.error("Create price error:", error);
 
     res.status(500).json({
@@ -363,7 +392,6 @@ const updatePrice = async (req, res) => {
 
     const {
       listName,
-      listCode,
       company,
       priceType,
       customerScope,
@@ -429,7 +457,6 @@ const updatePrice = async (req, res) => {
     price.brand = brand;
     price.packingSize = packingSize;
     price.listName = listName || price.listName;
-    price.listCode = listCode || price.listCode;
     price.company = company || price.company;
     price.priceType = priceType || priceListTypes[0];
     price.customerScope = customerScope || "ALL_ELIGIBLE";
@@ -882,7 +909,6 @@ const bulkCreatePrices = async (req, res) => {
       });
       formattedPrices.push({
         listName: item.listName || "Bulk Price Draft",
-        listCode: item.listCode || `PL-B-${Date.now()}-${formattedPrices.length}`,
         company: item.company || "",
         priceType: types[0],
         customerScope: item.customerScope || "ALL_ELIGIBLE",
@@ -918,6 +944,13 @@ const bulkCreatePrices = async (req, res) => {
         approvalStatus: "DRAFT",
         createdBy: getCurrentUserId(req),
       });
+    }
+
+    for (const price of formattedPrices) {
+      const reservation = await reserveBusinessId(priceIdOptions);
+      const claimed = await claimBusinessId(priceIdOptions.namespace, reservation.token);
+      if (!claimed) throw new Error("Price list code reservation is unavailable");
+      price.listCode = claimed.value;
     }
 
     const createdPrices =
@@ -1045,6 +1078,7 @@ const getEffectivePrice = async (req, res) => {
 
 
 module.exports = {
+  reservePriceId,
   getPriceProducts,
   createPrice,
   updatePrice,

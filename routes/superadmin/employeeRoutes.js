@@ -1,7 +1,9 @@
 const express = require("express");
+const authMiddleware = require("../../middleware/authMiddleware");
 
 const {
   createEmployee,
+  reserveEmployeeId,
   getEmployees,
   getEmployeeById,
   updateEmployee,
@@ -9,6 +11,8 @@ const {
 } = require("../../controllers/superadmin/employeeController");
 
 const router = express.Router();
+
+router.post("/reserve-id", authMiddleware, reserveEmployeeId);
 
 router.post("/", createEmployee);
 
