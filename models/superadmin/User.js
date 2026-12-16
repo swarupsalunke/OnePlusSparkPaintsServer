@@ -19,6 +19,13 @@ const userSchema = new mongoose.Schema(
       trim: true,
     },
 
+    employee: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Employee",
+      unique: true,
+      sparse: true,
+    },
+
     email: {
       type: String,
       required: true,
@@ -136,6 +143,7 @@ const userSchema = new mongoose.Schema(
         "SALES_EXECUTIVE",
         "ACCOUNTANT",
         "STORE_CASHIER",
+        "STORE_EMPLOYEE",
         "DEALER",
         "PAINTER",
 

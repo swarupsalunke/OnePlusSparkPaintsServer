@@ -4,6 +4,7 @@ const crypto = require("crypto");
 const csv = require("csv-parser");
 const { Readable } = require("stream");
 const User = require("../../models/superadmin/User");
+const Employee = require("../../models/superadmin/employeeModel");
 const UserActivity = require("../../models/superadmin/UserActivity");
 const Order = require("../../models/superadmin/Order");
 const RewardTransaction = require("../../models/superadmin/RewardTransaction");
@@ -175,6 +176,7 @@ const createUser = async (req, res) => {
       mobile,
       password,
       role,
+      employee: employeeId,
 
       // Personal Details
       dateOfBirth,
@@ -245,6 +247,21 @@ const createUser = async (req, res) => {
         message:
           "Name, email, mobile, password and role are required",
       });
+    }
+
+    if (employeeId) {
+      if (!mongoose.isValidObjectId(employeeId) || !["STORE_EMPLOYEE", "STORE_CASHIER"].includes(role)) {
+        return res.status(400).json({ success: false, message: "Invalid employee or store user role" });
+      }
+      const employee = await Employee.findById(employeeId);
+      if (!employee || employee.status !== "ACTIVE" ||
+          employee.email?.trim().toLowerCase() !== String(email).trim().toLowerCase() ||
+          employee.mobile?.trim() !== String(mobile).trim()) {
+        return res.status(400).json({ success: false, message: "Select an active employee with matching email and mobile" });
+      }
+      if (await User.exists({ employee: employeeId })) {
+        return res.status(409).json({ success: false, message: "A user account already exists for this employee" });
+      }
     }
 
 
@@ -422,6 +439,7 @@ const createUser = async (req, res) => {
 
     const userData = {
       name: name.trim(),
+      ...(employeeId ? { employee: employeeId } : {}),
       email: email.toLowerCase(),
       mobile,
       password: hashedPassword,
@@ -506,6 +524,12 @@ const createUser = async (req, res) => {
         success: false,
         code: "USER_ID_EXISTS",
         message: "User ID already exists",
+      });
+    }
+    if (error.code === 11000 && (error.keyPattern?.employee || error.keyPattern?.email || error.keyPattern?.mobile)) {
+      return res.status(409).json({
+        success: false,
+        message: "A user with this employee, email or mobile already exists",
       });
     }
     console.error(

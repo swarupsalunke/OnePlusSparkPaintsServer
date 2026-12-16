@@ -81,9 +81,12 @@ const getStoreOptions = async (_req, res) => {
         .select("userId name email mobile role department designation status")
         .sort({ name: 1 }),
     ]);
-    const salaries = await EmployeeSalary.find({
-      employee: { $in: employees.map((employee) => employee._id) },
-    }).select("employee basicSalary");
+    const employeeIds = employees.map((employee) => employee._id);
+    const [salaries, linkedUsers] = await Promise.all([
+      EmployeeSalary.find({ employee: { $in: employeeIds } }).select("employee basicSalary"),
+      User.find({ employee: { $in: employeeIds } }).select("employee"),
+    ]);
+    const linkedEmployeeIds = new Set(linkedUsers.map((user) => String(user.employee)));
     const salaryByEmployee = new Map(
       salaries.map((salary) => [String(salary.employee), salary.basicSalary])
     );
@@ -92,6 +95,7 @@ const getStoreOptions = async (_req, res) => {
       employees: employees.map((employee) => ({
         ...employee.toObject(),
         monthlySalary: salaryByEmployee.get(String(employee._id)) || 0,
+        hasUserAccount: linkedEmployeeIds.has(String(employee._id)),
       })),
       managers,
     });

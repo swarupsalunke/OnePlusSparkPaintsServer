@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const bcrypt = require("bcryptjs");
 const User = require("../models/superadmin/User");
+const Employee = require("../models/superadmin/employeeModel");
 const { createUser, getNextUserId } = require("../controllers/superadmin/userController");
 
 const request = (userId) => ({
@@ -122,4 +123,53 @@ test("reports a conflict if a displayed ID is taken before insertion", async (t)
 
   assert.equal(res.statusCode, 409);
   assert.equal(res.body.code, "USER_ID_EXISTS");
+});
+
+test("creates a linked store employee account with the employee identity", async (t) => {
+  const employeeId = "507f1f77bcf86cd799439011";
+  mockUserQueries(t, [[]]);
+  t.mock.method(Employee, "findById", async () => ({
+    status: "ACTIVE", email: "test@example.com", mobile: "1234567890",
+  }));
+  t.mock.method(User, "exists", async () => null);
+  t.mock.method(User, "create", async (data) => ({ toObject: () => data }));
+  const req = request();
+  Object.assign(req.body, { employee: employeeId, role: "STORE_EMPLOYEE" });
+  const res = response();
+
+  await createUser(req, res);
+
+  assert.equal(res.statusCode, 201);
+  assert.equal(res.body.user.employee, employeeId);
+  assert.equal(res.body.user.role, "STORE_EMPLOYEE");
+  assert.equal(res.body.user.password, undefined);
+});
+
+test("rejects account creation for an employee already linked to a user", async (t) => {
+  t.mock.method(Employee, "findById", async () => ({
+    status: "ACTIVE", email: "test@example.com", mobile: "1234567890",
+  }));
+  t.mock.method(User, "exists", async () => ({ _id: "existing" }));
+  const req = request();
+  Object.assign(req.body, { employee: "507f1f77bcf86cd799439011", role: "STORE_CASHIER" });
+  const res = response();
+
+  await createUser(req, res);
+
+  assert.equal(res.statusCode, 409);
+  assert.match(res.body.message, /already exists/);
+});
+
+test("rejects account creation when employee email or mobile differs", async (t) => {
+  t.mock.method(Employee, "findById", async () => ({
+    status: "ACTIVE", email: "other@example.com", mobile: "1234567890",
+  }));
+  const req = request();
+  Object.assign(req.body, { employee: "507f1f77bcf86cd799439011", role: "STORE_EMPLOYEE" });
+  const res = response();
+
+  await createUser(req, res);
+
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.message, /matching email and mobile/);
 });

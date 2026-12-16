@@ -99,8 +99,11 @@ test("store options return active manager-role users with role and department", 
   let userFilter;
   t.mock.method(Employee, "find", () => query([]));
   t.mock.method(User, "find", (filter) => {
-    userFilter = filter;
-    return query([activeManager]);
+    if (filter.role) {
+      userFilter = filter;
+      return query([activeManager]);
+    }
+    return { select: async () => [] };
   });
   t.mock.method(EmployeeSalary, "find", () => ({
     select() { return Promise.resolve([]); },
@@ -124,4 +127,25 @@ test("store and daily-report schemas preserve User managers alongside legacy Emp
   assert.equal(managerSchema.path("user").options.ref, "User");
   assert.equal(managerSchema.path("employee").options.ref, "Employee");
   assert.equal(DailyCashReport.schema.path("storeManagerUserId").options.ref, "User");
+});
+
+test("store options identify employees who already have a linked user account", async (t) => {
+  const employee = { _id: "employee-1", toObject: () => ({ _id: "employee-1", name: "Cashier" }) };
+  t.mock.method(Employee, "find", () => ({
+    select() { return this; },
+    sort: async () => [employee],
+  }));
+  t.mock.method(User, "find", (filter) => filter.role
+    ? { select() { return this; }, sort: async () => [] }
+    : { select: async () => [{ employee: "employee-1" }] });
+  t.mock.method(EmployeeSalary, "find", () => ({ select: async () => [] }));
+  const res = {
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+
+  await getStoreOptions({}, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.employees[0].hasUserAccount, true);
 });
