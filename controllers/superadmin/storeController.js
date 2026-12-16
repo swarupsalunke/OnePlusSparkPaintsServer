@@ -14,6 +14,12 @@ const { getStoreAccessFilter, ADMIN_ROLES } = require("../../middleware/storeAcc
 const storeFields = [
   "storeName",
   "storeType",
+  "ownershipType",
+  "legalBusinessName",
+  "gstin",
+  "whatsappNumber",
+  "storePhoto",
+  "googleMapsLocation",
   "address",
   "city",
   "district",
@@ -43,18 +49,64 @@ const managerUserRoles = [
   "MARKETING_MANAGER",
   "MANAGER",
 ];
-const resolveStoreOwners = async (ownerIds = []) => {
-  if (!Array.isArray(ownerIds)) throw new Error("Store owners must be a list");
+const resolveStoreOwnerAssignments = async (ownerIds = [], assignmentInputs = []) => {
+  if (!Array.isArray(assignmentInputs)) throw new Error("Owner assignments must be a list");
   const ids = normalizeIds(ownerIds);
   if (ids.length !== ownerIds.length) throw new Error("Select each store owner only once");
-  if (!ids.length) return [];
-  const owners = await User.find({
-    _id: { $in: ids },
-    role: "STORE_OWNER",
-    status: "ACTIVE",
-  }).select("_id");
+  const owners = ids.length
+    ? await User.find({
+      _id: { $in: ids },
+      role: "STORE_OWNER",
+      status: "ACTIVE",
+    }).select("_id userId name mobile email")
+    : [];
   if (owners.length !== ids.length) throw new Error("Select active Store Owner accounts");
-  return ids;
+  const assignmentOwnerIds = normalizeIds(assignmentInputs.map((assignment) => assignment.owner));
+  if (
+    assignmentOwnerIds.length !== assignmentInputs.length ||
+    assignmentOwnerIds.some((id) => !ids.includes(id))
+  ) {
+    throw new Error("Owner details must match the selected store owners");
+  }
+  const inputByOwner = new Map(
+    assignmentInputs.map((assignment) => [String(assignment.owner), assignment])
+  );
+  const ownerById = new Map(owners.map((owner) => [String(owner._id), owner]));
+  return ids.map((id) => {
+    const owner = ownerById.get(String(id));
+    const input = inputByOwner.get(String(id)) || {};
+    const agreement = input.agreement || {};
+    const startDate = agreement.startDate ? new Date(agreement.startDate) : null;
+    const endDate = agreement.endDate ? new Date(agreement.endDate) : null;
+    const effectiveDate = input.effectiveDate ? new Date(input.effectiveDate) : null;
+    if (
+      (agreement.startDate && Number.isNaN(startDate.getTime())) ||
+      (agreement.endDate && Number.isNaN(endDate.getTime())) ||
+      (input.effectiveDate && Number.isNaN(effectiveDate.getTime())) ||
+      (startDate && endDate && startDate > endDate)
+    ) {
+      throw new Error(`Enter valid agreement and effective dates for ${owner.name}`);
+    }
+    return {
+      owner: owner._id,
+      ownerId: owner.userId || "",
+      name: owner.name,
+      mobile: owner.mobile || "",
+      email: owner.email || "",
+      businessEntityName: String(input.businessEntityName || "").trim(),
+      loginAccess: input.loginAccess !== false,
+      agreement: {
+        agreementNumber: String(agreement.agreementNumber || "").trim(),
+        agreementType: String(agreement.agreementType || "").trim(),
+        startDate,
+        endDate,
+      },
+      permissions: Array.isArray(input.permissions)
+        ? [...new Set(input.permissions.map(String).filter(Boolean))]
+        : [],
+      effectiveDate,
+    };
+  });
 };
 const sanitizeStoreForUser = (store, user) => {
   if (
@@ -91,6 +143,44 @@ const nextStoreNumbers = async () => {
   const number = String(counter.sequence).padStart(4, "0");
   return { storeId: `STO-${number}`, storeCode: `STR-${number}` };
 };
+
+const storeDraftFields = [
+  ...storeFields,
+  "ownerUsers",
+  "ownerAssignments",
+  "managerAssignment",
+  "employeeAssignments",
+  "employeeAssignmentDetails",
+  "cashierAssignment",
+  "transferEmployees",
+  "tallyIntegration",
+];
+
+const pickStoreDraftData = (data) => {
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("Store draft data must be an object");
+  }
+  const draftData = Object.fromEntries(
+    storeDraftFields
+      .filter((field) => data[field] !== undefined)
+      .map((field) => [field, data[field]])
+  );
+  if (Array.isArray(draftData.bankDetails)) {
+    draftData.bankDetails = draftData.bankDetails.map((details) => {
+      const safeDetails = { ...details };
+      delete safeDetails.accountNumber;
+      delete safeDetails.accountNumberEncrypted;
+      delete safeDetails.encryptionIv;
+      delete safeDetails.encryptionAuthTag;
+      return safeDetails;
+    });
+  }
+  return draftData;
+};
+
+const canAccessStoreDraft = (draft, user) =>
+  ADMIN_ROLES.includes(user?.role) ||
+  String(draft.draftCreatedBy || "") === String(user?._id || "");
 
 const normalizeIds = (ids = []) =>
   [...new Set(ids.map(String).filter((id) => mongoose.isValidObjectId(id)))];
@@ -400,11 +490,71 @@ const sanitizeStoreBankDetails = (details, storeName, currentDetails = []) => {
 };
 exports.sanitizeStoreBankDetails = sanitizeStoreBankDetails;
 
+const managerSupplementDetails = async (input = {}) => {
+  const accountIds = [
+    input.assistantManagerUser || "",
+    input.alternateManagerUser || "",
+  ].filter(Boolean);
+  if (new Set(accountIds.map(String)).size !== accountIds.length) {
+    throw new Error("Assistant and alternate managers must be different people");
+  }
+  if (accountIds.some((id) => !mongoose.isValidObjectId(id))) {
+    throw new Error("Select valid assistant and alternate manager accounts");
+  }
+  const accounts = accountIds.length
+    ? await User.find({
+      _id: { $in: accountIds },
+      status: "ACTIVE",
+      role: { $in: managerUserRoles },
+    }).select("_id employee")
+    : [];
+  if (accounts.length !== accountIds.length) {
+    throw new Error("Select active manager accounts for assistant and alternate roles");
+  }
+  if (
+    (input.user && accountIds.some((id) => String(id) === String(input.user))) ||
+    (input.employee && accounts.some((account) => String(account.employee || "") === String(input.employee)))
+  ) {
+    throw new Error("The primary, assistant and alternate managers must be different people");
+  }
+  const assignedStores = normalizeIds(input.assignedStores || []);
+  if (assignedStores.length !== (input.assignedStores || []).length) {
+    throw new Error("Select valid assigned stores for the manager");
+  }
+  const stores = assignedStores.length
+    ? await Store.find({ _id: { $in: assignedStores }, isDraft: { $ne: true } }).select("_id")
+    : [];
+  if (stores.length !== assignedStores.length) {
+    throw new Error("One or more selected manager stores are unavailable");
+  }
+  const joiningDate = input.joiningDate ? new Date(input.joiningDate) : null;
+  if (input.joiningDate && Number.isNaN(joiningDate.getTime())) {
+    throw new Error("Enter a valid manager joining date");
+  }
+  return {
+    assistantManagerUser: input.assistantManagerUser || null,
+    alternateManagerUser: input.alternateManagerUser || null,
+    reportingAuthority: String(input.reportingAuthority || "").trim(),
+    assignedStores,
+    joiningDate,
+    rolePermissions: Array.isArray(input.rolePermissions)
+      ? [...new Set(input.rolePermissions.map(String).filter(Boolean))]
+      : [],
+  };
+};
+
 const managerDetails = async (input) => {
-  if (!input || (!input.employee && !input.user)) return null;
-  if (!input.effectiveDate || !Number.isFinite(Number(input.fixedMonthlySalary)) || Number(input.fixedMonthlySalary) < 0) {
+  if (!input) return null;
+  const supplemental = await managerSupplementDetails(input);
+  const hasPrimaryManager = Boolean(input.employee || input.user);
+  if (!hasPrimaryManager && !Object.values(supplemental).some((value) =>
+    Array.isArray(value) ? value.length > 0 : Boolean(value)
+  )) return null;
+  if (hasPrimaryManager &&
+      (!input.effectiveDate || !Number.isFinite(Number(input.fixedMonthlySalary)) || Number(input.fixedMonthlySalary) < 0)) {
     throw new Error("Manager assignment date and a valid fixed monthly salary are required");
   }
+  if (!hasPrimaryManager) return { ...supplemental };
   if (input.user) {
     if (!mongoose.isValidObjectId(input.user)) {
       throw new Error("Select a valid manager from User Management");
@@ -426,6 +576,7 @@ const managerDetails = async (input) => {
       contactNumber: user.mobile || "",
       email: user.email || "",
       designation: user.designation || user.role || "",
+      ...supplemental,
       effectiveDate: input.effectiveDate,
       fixedMonthlySalary: Number(input.fixedMonthlySalary) || 0,
       monthlySalesTarget: Number(input.monthlySalesTarget) || 0,
@@ -449,6 +600,7 @@ const managerDetails = async (input) => {
     contactNumber: employee.mobile || "",
     email: employee.email || "",
     designation: employee.designation || "",
+    ...supplemental,
     effectiveDate: input.effectiveDate || new Date(),
     fixedMonthlySalary: Number(input.fixedMonthlySalary) || 0,
     monthlySalesTarget: Number(input.monthlySalesTarget) || 0,
@@ -756,6 +908,7 @@ exports.getStoreIntegrations = async (_req, res) => {
     const stores = await populateStoreForIntegration(
       Store.find({
         status: "ACTIVE",
+        isDraft: { $ne: true },
         $or: [
           { erpIntegrationEnabled: true },
           { erpIntegrationEnabled: { $exists: false } },
@@ -778,7 +931,7 @@ exports.getStoreIntegrations = async (_req, res) => {
 
 exports.getStores = async (req, res) => {
   try {
-    const stores = await Store.find(getStoreAccessFilter(req.storeUser))
+    const stores = await Store.find({ isDraft: { $ne: true }, ...getStoreAccessFilter(req.storeUser) })
       .populate("managerAssignment.user", "userId name designation mobile email role department status")
       .populate("ownerUsers", "userId name email role status")
       .populate("managerAssignment.employee", "employeeId name designation mobile email status")
@@ -808,9 +961,73 @@ exports.getStores = async (req, res) => {
 
 exports.getStoreOptions = getStoreOptions;
 
+exports.getStoreDrafts = async (req, res) => {
+  try {
+    const filter = ADMIN_ROLES.includes(req.storeUser?.role)
+      ? { isDraft: true }
+      : { isDraft: true, draftCreatedBy: req.storeUser?._id };
+    const drafts = await Store.find(filter)
+      .select("storeId storeCode draftStep draftData updatedAt")
+      .sort({ updatedAt: -1 })
+      .lean();
+    return res.status(200).json({ success: true, drafts });
+  } catch (error) {
+    console.error("Get store drafts error:", error);
+    return res.status(500).json({ success: false, message: "Failed to fetch store drafts" });
+  }
+};
+
+exports.saveStoreDraft = async (req, res) => {
+  try {
+    const step = Number(req.body.draftStep);
+    if (!Number.isInteger(step) || step < 1 || step > 11) {
+      return res.status(400).json({ success: false, message: "Draft step must be between 1 and 11" });
+    }
+    const draftData = pickStoreDraftData(req.body.draftData);
+    let draft;
+    if (req.body.draftId) {
+      if (!mongoose.isValidObjectId(req.body.draftId)) {
+        return res.status(400).json({ success: false, message: "Invalid store draft" });
+      }
+      draft = await Store.findOne({ _id: req.body.draftId, isDraft: true });
+      if (!draft || !canAccessStoreDraft(draft, req.storeUser)) {
+        return res.status(404).json({ success: false, message: "Store draft not found" });
+      }
+    } else {
+      const identifiers = await nextStoreNumbers();
+      draft = new Store({
+        ...identifiers,
+        isDraft: true,
+        draftCreatedBy: req.storeUser?._id || null,
+      });
+    }
+    draft.isDraft = true;
+    draft.draftStep = step;
+    draft.draftData = draftData;
+    draft.storeName = String(draftData.storeName || "").trim();
+    draft.storeType = String(draftData.storeType || "").trim();
+    await draft.save();
+    return res.status(200).json({
+      success: true,
+      message: "Store draft saved",
+      draft: {
+        _id: draft._id,
+        storeId: draft.storeId,
+        storeCode: draft.storeCode,
+        draftStep: draft.draftStep,
+        draftData: draft.draftData,
+        updatedAt: draft.updatedAt,
+      },
+    });
+  } catch (error) {
+    console.error("Save store draft error:", error);
+    return res.status(400).json({ success: false, message: error.message || "Failed to save store draft" });
+  }
+};
+
 exports.getStoreById = async (req, res) => {
   try {
-    const store = await Store.findOne({ _id: req.params.id, ...getStoreAccessFilter(req.storeUser) })
+    const store = await Store.findOne({ _id: req.params.id, isDraft: { $ne: true }, ...getStoreAccessFilter(req.storeUser) })
       .populate("managerAssignment.user", "userId name designation mobile email role department status")
       .populate("ownerUsers", "userId name email role status")
       .populate("managerAssignment.employee", "employeeId name designation mobile email status")
@@ -854,7 +1071,11 @@ exports.createStore = async (req, res) => {
       (req.body.employeeAssignments || []).map((employee) => ({ employee }));
     const { ids: employeeIds, assignments } = await resolveEmployeeAssignments(assignmentInputs);
     const manager = await managerDetails(req.body.managerAssignment);
-    const ownerUsers = await resolveStoreOwners(req.body.ownerUsers || []);
+    const ownerAssignments = await resolveStoreOwnerAssignments(
+      req.body.ownerUsers || [],
+      req.body.ownerAssignments || []
+    );
+    const ownerUsers = ownerAssignments.map((assignment) => assignment.owner);
     if (manager && employeeIds.some((id) => String(id) === String(manager.employee))) {
       throw new Error("The store manager is counted separately and cannot also be added as store staff");
     }
@@ -865,15 +1086,31 @@ exports.createStore = async (req, res) => {
     );
     const cashier = await resolveCashierAssignment(req.body.cashierAssignment, req.body.cashier);
 
-    const identifiers = await nextStoreNumbers();
-    const store = new Store({
-      ...fields,
-      ...identifiers,
+    let store;
+    if (req.body.draftId) {
+      if (!mongoose.isValidObjectId(req.body.draftId)) {
+        return res.status(400).json({ success: false, message: "Invalid store draft" });
+      }
+      store = await Store.findOne({ _id: req.body.draftId, isDraft: true });
+      if (!store || !canAccessStoreDraft(store, req.storeUser)) {
+        return res.status(404).json({ success: false, message: "Store draft not found" });
+      }
+      store.set(fields);
+    } else {
+      const identifiers = await nextStoreNumbers();
+      store = new Store({ ...fields, ...identifiers });
+    }
+    Object.assign(store, {
+      isDraft: false,
+      draftStep: 11,
+      draftData: null,
+      draftCreatedBy: null,
       employeeAssignments: [],
       employeeAssignmentDetails: [],
       cashier: null,
       managerAssignment: manager,
       ownerUsers,
+      ownerAssignments,
       managerAssignmentHistory: manager
         ? [{ assignment: manager, effectiveFrom: manager.effectiveDate || new Date() }]
         : [],
@@ -938,7 +1175,16 @@ exports.updateStore = async (req, res) => {
       fields.tallyIntegration = validateTallyIntegration(req.body.tallyIntegration, store.tallyIntegration);
     }
     if (req.body.ownerUsers !== undefined) {
-      store.ownerUsers = await resolveStoreOwners(req.body.ownerUsers);
+      store.ownerAssignments = await resolveStoreOwnerAssignments(
+        req.body.ownerUsers,
+        req.body.ownerAssignments || []
+      );
+      store.ownerUsers = store.ownerAssignments.map((assignment) => assignment.owner);
+    } else if (req.body.ownerAssignments !== undefined) {
+      store.ownerAssignments = await resolveStoreOwnerAssignments(
+        store.ownerUsers.map(String),
+        req.body.ownerAssignments
+      );
     }
     if (req.body.bankAccounts !== undefined) {
       fields.bankAccounts = await sanitizeBankAccounts(req.body.bankAccounts);

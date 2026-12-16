@@ -11,6 +11,7 @@ const {
   parseClosingStockValue,
 } = require("../services/storeTallySyncService");
 const Store = require("../models/superadmin/Store");
+const StoreCounter = require("../models/superadmin/StoreCounter");
 const DailyCashReport = require("../models/superadmin/DailyCashReport");
 const Employee = require("../models/superadmin/employeeModel");
 const EmployeeSalary = require("../models/superadmin/employeeSalaryModel");
@@ -19,6 +20,7 @@ const FollowUp = require("../models/superadmin/FollowUp");
 const {
   getStoreIntegrations,
   getStoreOptions,
+  saveStoreDraft,
   updateStore,
 } = require("../controllers/superadmin/storeController");
 const {
@@ -135,11 +137,51 @@ test("store and daily-report schemas preserve User managers alongside legacy Emp
   const managerSchema = Store.schema.path("managerAssignment").schema;
   assert.equal(managerSchema.path("user").options.ref, "User");
   assert.equal(managerSchema.path("employee").options.ref, "Employee");
+  assert.equal(managerSchema.path("assistantManagerUser").options.ref, "User");
+  assert.equal(managerSchema.path("assignedStores").embeddedSchemaType.options.ref, "Store");
   assert.equal(DailyCashReport.schema.path("storeManagerUserId").options.ref, "User");
   assert.equal(Store.schema.path("ownerUsers").embeddedSchemaType.options.ref, "User");
+  assert.equal(Store.schema.path("ownerAssignments").schema.path("owner").options.ref, "User");
+  assert.ok(Store.schema.path("ownershipType").enumValues.includes("DISTRIBUTOR_OUTLET"));
   assert.equal(managerSchema.path("user").options.unique, undefined);
   assert.equal(FollowUp.schema.path("storeId").options.ref, "Store");
   assert.ok(User.schema.path("role").enumValues.includes("STORE_OWNER"));
+});
+
+test("incomplete store drafts persist whitelisted form data without requiring final-step fields", async (t) => {
+  t.mock.method(StoreCounter, "findOneAndUpdate", async () => ({ sequence: 17 }));
+  t.mock.method(Store.prototype, "save", async function () { return this; });
+  const res = {
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  await saveStoreDraft({
+    body: {
+      draftStep: 4,
+      draftData: {
+        storeName: "Draft Outlet",
+        ownershipType: "FRANCHISE_OWNED",
+        managerAssignment: { monthlySalesTarget: "50000" },
+        bankDetails: [{ accountHolderName: "Owner", accountNumber: "123456789012" }],
+        injected: "ignored",
+      },
+    },
+    storeUser: { _id: new mongoose.Types.ObjectId(), role: "SUPER_ADMIN" },
+  }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.draft.storeId, "STO-0017");
+  assert.equal(res.body.draft.draftStep, 4);
+  assert.equal(res.body.draft.draftData.storeName, "Draft Outlet");
+  assert.equal(res.body.draft.draftData.injected, undefined);
+  assert.equal(res.body.draft.draftData.bankDetails[0].accountNumber, undefined);
+  const draft = new Store({ storeId: "STO-1", storeCode: "STR-1", isDraft: true });
+  const incompleteStore = new Store({ storeId: "STO-2", storeCode: "STR-2" });
+  await assert.doesNotReject(() => draft.validate());
+  await assert.rejects(
+    () => incompleteStore.validate(),
+    (validationError) => Boolean(validationError.errors.storeName)
+  );
 });
 
 test("store access filters limit owners and managers to their assigned stores", () => {
@@ -149,20 +191,36 @@ test("store access filters limit owners and managers to their assigned stores", 
 
   assert.deepEqual(getStoreAccessFilter({ _id: ownerId, role: "STORE_OWNER" }), {
     ownerUsers: ownerId,
+    $and: [
+      {
+        $nor: [{
+          ownerAssignments: {
+            $elemMatch: { owner: ownerId, loginAccess: false },
+          },
+        }],
+      },
+      {
+        $or: [
+          { ownerAssignments: { $not: { $elemMatch: { owner: ownerId } } } },
+          { ownerAssignments: { $elemMatch: { owner: ownerId, permissions: { $size: 0 } } } },
+          { ownerAssignments: { $elemMatch: { owner: ownerId, permissions: "store:read" } } },
+        ],
+      },
+    ],
   });
-  assert.deepEqual(getStoreAccessFilter({
+  const managerFilter = getStoreAccessFilter({
     _id: managerId,
     employee: employeeId,
     role: "STORE_MANAGER",
-  }), {
-    $or: [
-      { "managerAssignment.user": managerId },
-      { "managerAssignment.employee": employeeId },
-    ],
   });
-  assert.deepEqual(getStoreAccessFilter({ _id: managerId, role: "STORE_MANAGER" }), {
-    $or: [{ "managerAssignment.user": managerId }],
-  });
+  assert.equal(managerFilter.$or.length, 6);
+  assert.ok(managerFilter.$or.some((assignment) =>
+    assignment.$and?.[0]?.["managerAssignment.assistantManagerUser"] === managerId
+  ));
+  assert.deepEqual(
+    getStoreAccessFilter({ _id: managerId, role: "STORE_MANAGER", assignedStoreIds: [employeeId] }).$or.at(-1),
+    { _id: { $in: [employeeId] } }
+  );
 });
 
 test("store managers cannot access recovery follow-ups for an unassigned store", async (t) => {

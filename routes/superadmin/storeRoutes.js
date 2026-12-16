@@ -15,6 +15,8 @@ const {
   updateStoreStatus,
   uploadStoreDocument,
   getStoreOptions,
+  getStoreDrafts,
+  saveStoreDraft,
   getStoreIntegrations,
   downloadStoreDocument,
   downloadUploadedStoreDocument,
@@ -39,6 +41,8 @@ const storeAdmins = roleMiddleware("SUPER_ADMIN", "DIRECTOR");
 router.use(authMiddleware, loadStoreAccessUser);
 router.get("/integration", storeAdmins, getStoreIntegrations);
 router.get("/options", storeReaders, requireStorePermission(["store:create", "store:update"]), getStoreOptions);
+router.get("/drafts", storeReaders, requireStorePermission(["store:create", "store:update"]), getStoreDrafts);
+router.post("/drafts", storeReaders, requireStorePermission("store:create"), saveStoreDraft);
 router.get("/", storeReaders, getStores);
 router.post("/", storeReaders, requireStorePermission("store:create"), createStore);
 router.post("/documents/upload", storeReaders, requireStorePermission("store:create"), upload.single("file"), uploadStoreDocument);

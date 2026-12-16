@@ -33,6 +33,14 @@ const managerAssignmentSchema = new mongoose.Schema(
     contactNumber: { type: String, default: "" },
     email: { type: String, default: "" },
     designation: { type: String, default: "" },
+    assistantManagerUser: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    assistantManagerEmployee: { type: mongoose.Schema.Types.ObjectId, ref: "Employee", default: null },
+    alternateManagerUser: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    alternateManagerEmployee: { type: mongoose.Schema.Types.ObjectId, ref: "Employee", default: null },
+    reportingAuthority: { type: String, trim: true, default: "" },
+    assignedStores: [{ type: mongoose.Schema.Types.ObjectId, ref: "Store" }],
+    joiningDate: { type: Date, default: null },
+    rolePermissions: { type: [String], default: [] },
     effectiveDate: { type: Date, default: null },
     fixedMonthlySalary: { type: Number, min: 0, default: 0 },
     monthlySalesTarget: { type: Number, min: 0, default: 0 },
@@ -166,13 +174,58 @@ const storePhotoSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const ownerAgreementSchema = new mongoose.Schema(
+  {
+    agreementNumber: { type: String, trim: true, default: "" },
+    agreementType: { type: String, trim: true, default: "" },
+    startDate: { type: Date, default: null },
+    endDate: { type: Date, default: null },
+  },
+  { _id: false }
+);
+
+const ownerAssignmentSchema = new mongoose.Schema(
+  {
+    owner: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    ownerId: { type: String, default: "" },
+    name: { type: String, default: "" },
+    mobile: { type: String, default: "" },
+    email: { type: String, default: "" },
+    businessEntityName: { type: String, trim: true, default: "" },
+    loginAccess: { type: Boolean, default: true },
+    agreement: { type: ownerAgreementSchema, default: () => ({}) },
+    permissions: { type: [String], default: [] },
+    effectiveDate: { type: Date, default: null },
+  },
+  { _id: false }
+);
+
 const storeSchema = new mongoose.Schema(
   {
     storeId: { type: String, required: true, unique: true, immutable: true },
     storeCode: { type: String, required: true, unique: true, immutable: true },
-    storeName: { type: String, required: true, trim: true },
-    storeType: { type: String, required: true, trim: true },
-    address: { type: String, required: true, trim: true },
+    isDraft: { type: Boolean, default: false, index: true },
+    draftStep: { type: Number, min: 1, max: 11, default: 1 },
+    draftData: { type: mongoose.Schema.Types.Mixed, default: null },
+    draftCreatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    storeName: { type: String, required: function () { return !this.isDraft; }, trim: true, default: "" },
+    storeType: { type: String, required: function () { return !this.isDraft; }, trim: true, default: "" },
+    ownershipType: {
+      type: String,
+      enum: ["COMPANY_OWNED", "FRANCHISE_OWNED", "DEALER_OUTLET", "DISTRIBUTOR_OUTLET", ""],
+      default: "",
+    },
+    legalBusinessName: { type: String, trim: true, default: "" },
+    gstin: { type: String, trim: true, uppercase: true, default: "" },
+    whatsappNumber: { type: String, trim: true, default: "" },
+    storePhoto: { type: storePhotoSchema, default: null },
+    googleMapsLocation: {
+      url: { type: String, trim: true, default: "" },
+      latitude: { type: Number, min: -90, max: 90, default: null },
+      longitude: { type: Number, min: -180, max: 180, default: null },
+    },
+    ownerAssignments: { type: [ownerAssignmentSchema], default: [] },
+    address: { type: String, required: function () { return !this.isDraft; }, trim: true, default: "" },
     city: { type: String, trim: true, default: "" },
     district: { type: String, trim: true, default: "" },
     state: { type: String, trim: true, default: "" },
@@ -180,8 +233,8 @@ const storeSchema = new mongoose.Schema(
     contactNumber: { type: String, trim: true, default: "" },
     email: { type: String, trim: true, lowercase: true, default: "" },
     openingDate: { type: Date, default: null },
-    openingTime: { type: String, required: true },
-    closingTime: { type: String, required: true },
+    openingTime: { type: String, required: function () { return !this.isDraft; }, default: "09:00" },
+    closingTime: { type: String, required: function () { return !this.isDraft; }, default: "20:00" },
     openingPhoto: { type: storePhotoSchema, default: null },
     closingPhoto: { type: storePhotoSchema, default: null },
     weeklyHoliday: { type: String, default: "NONE" },
