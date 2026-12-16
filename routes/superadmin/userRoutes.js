@@ -14,6 +14,7 @@ const {
   createUser,
   getNextUserId,
   getUsers,
+  getUnlinkedStoreStaff,
   getUserById,
   getUserStats,
   updateUser,
@@ -89,6 +90,13 @@ router.get(
     "SALES_EXECUTIVE"
   ),
   getUsers
+);
+
+router.get(
+  "/store-staff",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR"),
+  getUnlinkedStoreStaff
 );
 
 // ==========================================

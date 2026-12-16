@@ -3,7 +3,8 @@ const assert = require("node:assert/strict");
 const bcrypt = require("bcryptjs");
 const User = require("../models/superadmin/User");
 const Employee = require("../models/superadmin/employeeModel");
-const { createUser, getNextUserId } = require("../controllers/superadmin/userController");
+const Store = require("../models/superadmin/Store");
+const { createUser, getNextUserId, getUnlinkedStoreStaff } = require("../controllers/superadmin/userController");
 
 const request = (userId) => ({
   body: {
@@ -172,4 +173,43 @@ test("rejects account creation when employee email or mobile differs", async (t)
 
   assert.equal(res.statusCode, 400);
   assert.match(res.body.message, /matching email and mobile/);
+});
+
+test("lists saved store staff without accounts once and preserves cashier roles", async (t) => {
+  const query = (rows) => ({ select() { return this; }, lean: async () => rows });
+  t.mock.method(Store, "find", () => query([
+    {
+      storeName: "Store A",
+      employeeAssignments: ["employee-1", "employee-2"],
+      employeeAssignmentDetails: [{ employee: "employee-1" }],
+      cashierAssignment: { primary: "employee-1" },
+    },
+    { storeName: "Store B", cashier: "employee-1" },
+  ]));
+  t.mock.method(Employee, "find", () => query([
+    { _id: "employee-1", employeeId: "EMP1", name: "Cashier", status: "ACTIVE" },
+    { _id: "employee-2", employeeId: "EMP2", name: "Linked employee", status: "ACTIVE" },
+  ]));
+  t.mock.method(User, "find", () => query([{ employee: "employee-2" }]));
+  const res = response();
+
+  await getUnlinkedStoreStaff({}, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.staff.length, 1);
+  assert.equal(res.body.staff[0].role, "STORE_CASHIER");
+  assert.deepEqual(res.body.staff[0].stores, ["Store A", "Store B"]);
+});
+
+test("returns no unlinked staff for stores without assignments", async (t) => {
+  t.mock.method(Store, "find", () => ({
+    select() { return this; },
+    lean: async () => [{ storeName: "Empty" }],
+  }));
+  const res = response();
+
+  await getUnlinkedStoreStaff({}, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.staff, []);
 });

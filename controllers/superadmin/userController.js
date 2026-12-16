@@ -5,6 +5,7 @@ const csv = require("csv-parser");
 const { Readable } = require("stream");
 const User = require("../../models/superadmin/User");
 const Employee = require("../../models/superadmin/employeeModel");
+const Store = require("../../models/superadmin/Store");
 const UserActivity = require("../../models/superadmin/UserActivity");
 const Order = require("../../models/superadmin/Order");
 const RewardTransaction = require("../../models/superadmin/RewardTransaction");
@@ -307,21 +308,6 @@ const createUser = async (req, res) => {
     }
 
     // ==========================================
-    // CHECK EXISTING MOBILE
-    // ==========================================
-
-    const existingMobile = await User.findOne({
-      mobile,
-    });
-
-    if (existingMobile) {
-      return res.status(409).json({
-        success: false,
-        message: "Mobile number already exists",
-      });
-    }
-
-    // ==========================================
     // HASH PASSWORD
     // ==========================================
 
@@ -526,10 +512,16 @@ const createUser = async (req, res) => {
         message: "User ID already exists",
       });
     }
-    if (error.code === 11000 && (error.keyPattern?.employee || error.keyPattern?.email || error.keyPattern?.mobile)) {
+    if (error.code === 11000 && error.keyPattern?.mobile) {
       return res.status(409).json({
         success: false,
-        message: "A user with this employee, email or mobile already exists",
+        message: "The database still has a unique mobile index. Run the shared-mobile migration before retrying.",
+      });
+    }
+    if (error.code === 11000 && (error.keyPattern?.employee || error.keyPattern?.email)) {
+      return res.status(409).json({
+        success: false,
+        message: "A user with this employee or email already exists",
       });
     }
     console.error(
@@ -546,6 +538,57 @@ const createUser = async (req, res) => {
 };
 
 // get user
+
+const getUnlinkedStoreStaff = async (_req, res) => {
+  try {
+    const stores = await Store.find()
+      .select("storeName employeeAssignments employeeAssignmentDetails.employee cashier cashierAssignment.primary cashierAssignment.alternate")
+      .lean();
+    const assignments = new Map();
+    for (const store of stores) {
+      const staffIds = [
+        ...(store.employeeAssignments || []),
+        ...(store.employeeAssignmentDetails || []).map((assignment) => assignment.employee),
+      ];
+      const cashierIds = [store.cashier, store.cashierAssignment?.primary, store.cashierAssignment?.alternate];
+      for (const [ids, role] of [[staffIds, "STORE_EMPLOYEE"], [cashierIds, "STORE_CASHIER"]]) {
+        for (const id of ids.filter(Boolean)) {
+          const key = String(id);
+          const previous = assignments.get(key);
+          assignments.set(key, {
+            role: role === "STORE_CASHIER" ? role : previous?.role || role,
+            stores: [...new Set([...(previous?.stores || []), store.storeName].filter(Boolean))],
+          });
+        }
+      }
+    }
+
+    const ids = [...assignments.keys()];
+    if (!ids.length) return res.status(200).json({ success: true, staff: [] });
+    const [employees, users] = await Promise.all([
+      Employee.find({ _id: { $in: ids } }).select("employeeId name email mobile department designation status createdAt").lean(),
+      User.find({ employee: { $in: ids } }).select("employee").lean(),
+    ]);
+    const linked = new Set(users.map((user) => String(user.employee)));
+    const staff = employees.filter((employee) => !linked.has(String(employee._id))).map((employee) => ({
+      employeeId: employee._id,
+      employeeCode: employee.employeeId,
+      name: employee.name,
+      email: employee.email,
+      mobile: employee.mobile,
+      department: employee.department || "Store",
+      designation: employee.designation,
+      employeeStatus: employee.status,
+      role: assignments.get(String(employee._id)).role,
+      stores: assignments.get(String(employee._id)).stores,
+      createdAt: employee.createdAt,
+    }));
+    return res.status(200).json({ success: true, staff });
+  } catch (error) {
+    console.error("Get unlinked store staff error:", error);
+    return res.status(500).json({ success: false, message: "Failed to fetch store employees and cashiers" });
+  }
+};
 
 const getUsers = async (req, res) => {
   try {
@@ -877,26 +920,10 @@ const updateUser = async (req, res) => {
       user.email = email.toLowerCase();
     }
 
-    // ==========================================
-    // CHECK MOBILE UNIQUENESS
-    // ==========================================
-
     if (
       mobile &&
       mobile !== user.mobile
     ) {
-      const existingMobile = await User.findOne({
-        mobile,
-        _id: { $ne: id },
-      });
-
-      if (existingMobile) {
-        return res.status(409).json({
-          success: false,
-          message: "Mobile number already exists",
-        });
-      }
-
       user.mobile = mobile;
     }
 
@@ -1194,6 +1221,12 @@ const updateUser = async (req, res) => {
       user: userResponse,
     });
   } catch (error) {
+    if (error.code === 11000 && error.keyPattern?.mobile) {
+      return res.status(409).json({
+        success: false,
+        message: "The database still has a unique mobile index. Run the shared-mobile migration before retrying.",
+      });
+    }
     console.error("Update user error:", error);
 
     return res.status(500).json({
@@ -2159,7 +2192,6 @@ const previewUsersImport = async (req, res) => {
 
     const userIds = [];
     const emails = [];
-    const mobiles = [];
 
     const normalizedRows = rows.map((row, index) => {
       const user = {
@@ -2176,7 +2208,6 @@ const previewUsersImport = async (req, res) => {
 
       userIds.push(user.userId);
       emails.push(user.email);
-      mobiles.push(user.mobile);
 
       return {
         rowNumber: index + 2,
@@ -2189,10 +2220,9 @@ const previewUsersImport = async (req, res) => {
       $or: [
         { userId: { $in: userIds.filter(Boolean) } },
         { email: { $in: emails.filter(Boolean) } },
-        { mobile: { $in: mobiles.filter(Boolean) } },
       ],
     })
-      .select("userId email mobile")
+      .select("userId email")
       .lean();
 
     const existingUserIds = new Set(
@@ -2203,13 +2233,8 @@ const previewUsersImport = async (req, res) => {
       existingUsers.map((u) => u.email?.toLowerCase())
     );
 
-    const existingMobiles = new Set(
-      existingUsers.map((u) => u.mobile)
-    );
-
     const seenUserIds = new Set();
     const seenEmails = new Set();
-    const seenMobiles = new Set();
 
     normalizedRows.forEach(({ user, errors }) => {
       if (!user.userId) errors.push("User ID is required");
@@ -2241,10 +2266,6 @@ const previewUsersImport = async (req, res) => {
         errors.push("Email already exists");
       }
 
-      if (user.mobile && existingMobiles.has(user.mobile)) {
-        errors.push("Mobile number already exists");
-      }
-
       if (user.userId && seenUserIds.has(user.userId)) {
         errors.push("Duplicate User ID in CSV");
       }
@@ -2253,13 +2274,8 @@ const previewUsersImport = async (req, res) => {
         errors.push("Duplicate Email in CSV");
       }
 
-      if (user.mobile && seenMobiles.has(user.mobile)) {
-        errors.push("Duplicate Mobile in CSV");
-      }
-
       if (user.userId) seenUserIds.add(user.userId);
       if (user.email) seenEmails.add(user.email);
-      if (user.mobile) seenMobiles.add(user.mobile);
     });
 
     const validRows = normalizedRows.filter(
@@ -2311,7 +2327,6 @@ const confirmUsersImport = async (req, res) => {
 
     const seenUserIds = new Set();
     const seenEmails = new Set();
-    const seenMobiles = new Set();
 
     const createdUsers = [];
     const failedUsers = [];
@@ -2388,13 +2403,8 @@ const confirmUsersImport = async (req, res) => {
         errors.push("Duplicate email in import");
       }
 
-      if (normalizedMobile && seenMobiles.has(normalizedMobile)) {
-        errors.push("Duplicate mobile number in import");
-      }
-
       seenUserIds.add(normalizedUserId);
       seenEmails.add(normalizedEmail);
-      seenMobiles.add(normalizedMobile);
 
       // Recheck duplicates in database
       if (normalizedUserId) {
@@ -2414,16 +2424,6 @@ const confirmUsersImport = async (req, res) => {
 
         if (existingEmail) {
           errors.push("Email already exists");
-        }
-      }
-
-      if (normalizedMobile) {
-        const existingMobile = await User.findOne({
-          mobile: normalizedMobile,
-        });
-
-        if (existingMobile) {
-          errors.push("Mobile number already exists");
         }
       }
 
@@ -2511,7 +2511,9 @@ const confirmUsersImport = async (req, res) => {
         let message = "Failed to create user";
 
         if (error.code === 11000) {
-          message = "Duplicate User ID, email or mobile number";
+          message = error.keyPattern?.mobile
+            ? "The database still has a unique mobile index. Run the shared-mobile migration before retrying."
+            : "Duplicate User ID or email";
         } else if (error.name === "ValidationError") {
           message = error.message;
         }
@@ -2624,6 +2626,7 @@ module.exports = {
   createUser,
   getNextUserId,
   getUsers,
+  getUnlinkedStoreStaff,
   getUserById,
   updateUser,
   deleteUser,
