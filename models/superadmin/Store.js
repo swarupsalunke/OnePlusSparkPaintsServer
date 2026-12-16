@@ -98,6 +98,8 @@ const cashierAssignmentSchema = new mongoose.Schema(
   {
     primary: { type: mongoose.Schema.Types.ObjectId, ref: "Employee", default: null },
     alternate: { type: mongoose.Schema.Types.ObjectId, ref: "Employee", default: null },
+    primaryUser: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    alternateUser: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     assignedShift: {
       type: String,
       enum: ["FULL_DAY", "MORNING", "EVENING", "NIGHT"],
@@ -194,6 +196,7 @@ const storeSchema = new mongoose.Schema(
       },
     ],
     managementNotes: { type: String, trim: true, default: "" },
+    ownerUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     managerAssignment: { type: managerAssignmentSchema, default: null },
     managerAssignmentHistory: { type: [managerHistorySchema], default: [] },
     employeeAssignments: [{ type: mongoose.Schema.Types.ObjectId, ref: "Employee" }],

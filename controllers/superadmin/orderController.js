@@ -19,12 +19,21 @@ const validateStoreId = async (storeId) => {
     return store || false;
 };
 
-const getOrderOptions = async (_req, res) => {
+const getOrderOptions = async (req, res) => {
     try {
+          const storeFilter = req.orderActor?.allowedStoreIds
+              ? { _id: { $in: req.orderActor.allowedStoreIds }, status: "ACTIVE" }
+              : { status: "ACTIVE" };
+          const dealerIds = req.orderActor?.allowedStoreIds
+              ? await Order.distinct("dealer", { storeId: { $in: req.orderActor.allowedStoreIds } })
+              : null;
         const [users, products, stores] = await Promise.all([
-            User.find({ role: { $in: ["DEALER", "SALES_EXECUTIVE"] } }).select("name role").lean(),
+              User.find({
+                  role: { $in: ["DEALER", "SALES_EXECUTIVE"] },
+                  ...(dealerIds ? { _id: { $in: dealerIds } } : {}),
+              }).select("name role").lean(),
             Product.find().select("productName sku packingSize baseType variantFamily stockQuantity").lean(),
-            Store.find({ status: "ACTIVE" }).select("storeName storeCode").sort({ storeName: 1 }).lean(),
+              Store.find(storeFilter).select("storeName storeCode").sort({ storeName: 1 }).lean(),
         ]);
         return res.json({ success: true, users, products, stores });
     } catch (error) {
@@ -58,6 +67,11 @@ const createOrder = async (req, res) => {
             quotationTerms,
             storeId,
         } = req.body;
+        if (req.orderActor?.allowedStoreIds && (
+            !storeId || !req.orderActor.allowedStoreIds.includes(String(storeId))
+        )) {
+            return res.status(403).json({ success: false, message: "Select a store assigned to your account" });
+        }
         if (storeOrderTypes.includes(orderType) !== Boolean(storeId)) {
             return res.status(400).json({
                 success: false,
@@ -134,7 +148,9 @@ const getOrders = async (req, res) => {
             endDate,
         } = req.query;
 
-        const filter = {};
+        const filter = req.orderActor?.allowedStoreIds
+            ? { storeId: { $in: req.orderActor.allowedStoreIds } }
+            : {};
 
 
         // STATUS FILTER
@@ -244,7 +260,10 @@ const getOrders = async (req, res) => {
 
 const getOrderById = async (req, res) => {
     try {
-        const order = await Order.findById(req.params.id)
+        const order = await Order.findOne({
+            _id: req.params.id,
+            ...(req.orderActor?.allowedStoreIds ? { storeId: { $in: req.orderActor.allowedStoreIds } } : {}),
+        })
             .populate("dealer", "name email phone")
             .populate("salesExecutive", "name email")
             .populate("storeId", "storeName")
@@ -286,6 +305,9 @@ const updateOrder = async (req, res) => {
     }
     let update = Object.fromEntries(Object.entries(req.body).filter(([key]) => key !== "status"));
     if (Object.prototype.hasOwnProperty.call(update, "storeId")) {
+        if (req.orderActor?.allowedStoreIds && !req.orderActor.allowedStoreIds.includes(String(update.storeId || ""))) {
+            return res.status(403).json({ success: false, message: "You are not assigned to the selected store" });
+        }
         const validStore = await validateStoreId(update.storeId);
         if (validStore === false) {
             return res.status(400).json({ success: false, message: "Select an active store or leave the store unassigned" });
@@ -302,7 +324,10 @@ const updateOrder = async (req, res) => {
         return res.status(400).json({ success: false, message: "Order items are required to update the amount" });
     }
     try {
-        const existing = await Order.findById(req.params.id).lean();
+        const existing = await Order.findOne({
+            _id: req.params.id,
+            ...(req.orderActor?.allowedStoreIds ? { storeId: { $in: req.orderActor.allowedStoreIds } } : {}),
+        }).lean();
         if (!existing) return res.status(404).json({ success: false, message: "Order not found" });
         if (req.body.status && req.body.status !== existing.status) {
             return res.status(400).json({ success: false, message: "Change status using the order status action" });
@@ -311,8 +336,16 @@ const updateOrder = async (req, res) => {
         const nextStoreId = Object.prototype.hasOwnProperty.call(update, "storeId")
             ? update.storeId
             : existing.storeId;
+        if (req.orderActor?.allowedStoreIds && !storeOrderTypes.includes(nextOrderType)) {
+            return res.status(403).json({ success: false, message: "Store users can only manage retail and shop orders" });
+        }
         if (storeOrderTypes.includes(nextOrderType) && !nextStoreId) {
             return res.status(400).json({ success: false, message: "Select a store for retail and shop orders" });
+        }
+        if (req.orderActor?.allowedStoreIds && (
+            !nextStoreId || !req.orderActor.allowedStoreIds.includes(String(nextStoreId))
+        )) {
+            return res.status(403).json({ success: false, message: "You are not assigned to the selected store" });
         }
         if (!storeOrderTypes.includes(nextOrderType) && nextStoreId) {
             update.storeId = null;
@@ -398,7 +431,10 @@ const updateOrderStatus = async (req, res) => {
             });
         }
 
-        const existing = await Order.findById(req.params.id).lean();
+        const existing = await Order.findOne({
+            _id: req.params.id,
+            ...(req.orderActor?.allowedStoreIds ? { storeId: { $in: req.orderActor.allowedStoreIds } } : {}),
+        }).lean();
         if (!existing) return res.status(404).json({ success: false, message: "Order not found" });
         if (existing.status === status) return res.json({ success: true, order: existing });
         if (!transitions[existing.status]?.includes(status)) {
@@ -444,9 +480,10 @@ const updateOrderStatus = async (req, res) => {
 
 const deleteOrder = async (req, res) => {
     try {
-        const order = await Order.findByIdAndDelete(
-            req.params.id
-        );
+        const order = await Order.findOneAndDelete({
+            _id: req.params.id,
+            ...(req.orderActor?.allowedStoreIds ? { storeId: { $in: req.orderActor.allowedStoreIds } } : {}),
+        });
 
         if (!order) {
             return res.status(404).json({

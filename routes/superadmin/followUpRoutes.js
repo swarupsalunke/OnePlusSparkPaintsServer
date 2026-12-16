@@ -1,6 +1,16 @@
 const express = require("express");
 
 const router = express.Router();
+const authMiddleware = require("../../middleware/authMiddleware");
+const roleMiddleware = require("../../middleware/roleMiddleware");
+const {
+  loadStoreAccessUser,
+  requireFollowUpStoreAccess,
+} = require("../../middleware/storeAccessMiddleware");
+const followUpRoles = roleMiddleware(
+  "SUPER_ADMIN", "DIRECTOR", "STORE_OWNER", "STORE_MANAGER", "MANAGER"
+);
+router.use(authMiddleware, loadStoreAccessUser);
 
 const {
   createFollowUp,
@@ -19,68 +29,68 @@ const {
 // FOLLOW-UP STATISTICS
 // =====================================================
 
-router.get("/stats", getFollowUpStats);
+router.get("/stats", followUpRoles, requireFollowUpStoreAccess, getFollowUpStats);
 
 
 // =====================================================
 // CREATE FOLLOW-UP
 // =====================================================
 
-router.post("/", createFollowUp);
+router.post("/", followUpRoles, requireFollowUpStoreAccess, createFollowUp);
 
 
 // =====================================================
 // GET ALL FOLLOW-UPS
 // =====================================================
 
-router.get("/", getAllFollowUps);
+router.get("/", followUpRoles, requireFollowUpStoreAccess, getAllFollowUps);
 
 
 // =====================================================
 // GET SINGLE FOLLOW-UP
 // =====================================================
 
-router.get("/:id", getFollowUpById);
+router.get("/:id", followUpRoles, requireFollowUpStoreAccess, getFollowUpById);
 
 
 // =====================================================
 // UPDATE FOLLOW-UP
 // =====================================================
 
-router.put("/:id", updateFollowUp);
+router.put("/:id", followUpRoles, requireFollowUpStoreAccess, updateFollowUp);
 
 
 // delete follow UP
 
-router.delete("/:id", deleteFollowUp);
+router.delete("/:id", followUpRoles, requireFollowUpStoreAccess, deleteFollowUp);
 
 
 // =====================================================
 // ADD REMARKS
 // =====================================================
 
-router.patch("/:id/remarks", addRemarks);
+router.patch("/:id/remarks", followUpRoles, requireFollowUpStoreAccess, addRemarks);
 
 
 // =====================================================
 // SCHEDULE FOLLOW-UP
 // =====================================================
 
-router.patch("/:id/schedule", scheduleFollowUp);
+router.patch("/:id/schedule", followUpRoles, requireFollowUpStoreAccess, scheduleFollowUp);
 
 
 // =====================================================
 // ASSIGN OWNERSHIP
 // =====================================================
 
-router.patch("/:id/assign", assignOwnership);
+router.patch("/:id/assign", followUpRoles, requireFollowUpStoreAccess, assignOwnership);
 
 
 // =====================================================
 // CLOSE FOLLOW-UP
 // =====================================================
 
-router.patch("/:id/close", closeFollowUp);
+router.patch("/:id/close", followUpRoles, requireFollowUpStoreAccess, closeFollowUp);
 
 
 module.exports = router;

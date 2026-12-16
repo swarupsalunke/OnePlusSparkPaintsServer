@@ -3,6 +3,11 @@ const multer = require("multer");
 const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
 const {
+  loadStoreAccessUser,
+  requireStorePermission,
+  requireStoreRead,
+} = require("../../middleware/storeAccessMiddleware");
+const {
   createStore,
   getStores,
   getStoreById,
@@ -28,19 +33,20 @@ const upload = multer({
     return callback(null, true);
   },
 });
-const storeRoles = roleMiddleware("SUPER_ADMIN", "DIRECTOR");
+const storeReaders = roleMiddleware("SUPER_ADMIN", "DIRECTOR", "STORE_OWNER", "STORE_MANAGER", "MANAGER");
+const storeAdmins = roleMiddleware("SUPER_ADMIN", "DIRECTOR");
 
-router.use(authMiddleware, storeRoles);
-router.get("/integration", getStoreIntegrations);
-router.get("/options", getStoreOptions);
-router.get("/", getStores);
-router.post("/", createStore);
-router.post("/documents/upload", upload.single("file"), uploadStoreDocument);
-router.post("/documents/download", downloadUploadedStoreDocument);
-router.get("/:id/documents/:documentId/download", downloadStoreDocument);
-router.get("/:id", getStoreById);
-router.put("/:id", updateStore);
-router.patch("/:id/status", updateStoreStatus);
-router.post("/:id/tally-sync", syncStoreTally);
+router.use(authMiddleware, loadStoreAccessUser);
+router.get("/integration", storeAdmins, getStoreIntegrations);
+router.get("/options", storeReaders, requireStorePermission(["store:create", "store:update"]), getStoreOptions);
+router.get("/", storeReaders, getStores);
+router.post("/", storeReaders, requireStorePermission("store:create"), createStore);
+router.post("/documents/upload", storeReaders, requireStorePermission("store:create"), upload.single("file"), uploadStoreDocument);
+router.post("/documents/download", storeReaders, requireStorePermission("store:create"), downloadUploadedStoreDocument);
+router.get("/:id/documents/:documentId/download", storeReaders, requireStoreRead, downloadStoreDocument);
+router.get("/:id", storeReaders, requireStoreRead, getStoreById);
+router.put("/:id", storeReaders, requireStoreRead, requireStorePermission("store:update"), updateStore);
+router.patch("/:id/status", storeAdmins, updateStoreStatus);
+router.post("/:id/tally-sync", storeAdmins, syncStoreTally);
 
 module.exports = router;

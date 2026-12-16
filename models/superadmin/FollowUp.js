@@ -18,6 +18,13 @@ const followUpSchema = new mongoose.Schema(
       trim: true,
     },
 
+    storeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Store",
+      default: null,
+      index: true,
+    },
+
     triggerType: {
       type: String,
       enum: [

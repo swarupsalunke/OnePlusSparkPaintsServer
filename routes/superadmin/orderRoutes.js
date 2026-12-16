@@ -31,8 +31,8 @@ router.use(authMiddleware, orderAccess);
 
 router.post("/", createOrder);
 router.get("/options", getOrderOptions);
-router.get("/external", getExternalSalesOrders);
-router.patch("/external/:source/:id/status", updateExternalSalesOrderStatus);
+router.get("/external", roleMiddleware("SUPER_ADMIN", "DIRECTOR"), getExternalSalesOrders);
+router.patch("/external/:source/:id/status", roleMiddleware("SUPER_ADMIN", "DIRECTOR"), updateExternalSalesOrderStatus);
 router.post("/import", roleMiddleware("SUPER_ADMIN"), importOrders);
 router.post("/:source/:id/request-approval", requestOrderApproval);
 router.post("/:source/:id/approve", approveOrder);

@@ -18,6 +18,8 @@ const {
   getDailyCashReportById,
   updateDailyCashReport,
   deleteDailyCashReport,
+  approveDailyCashReport,
+  rejectDailyCashReport,
   getDailyCashReportSources,
   saveDailyCashReportSection,
   submitDailyCashReport,
@@ -25,6 +27,13 @@ const {
 
 const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
+const {
+  loadStoreAccessUser,
+  requireAssignedReportStore,
+  requireDailyReportPermission,
+} = require("../../middleware/storeAccessMiddleware");
+
+router.use(authMiddleware, loadStoreAccessUser);
 
 // ==========================================
 // CREATE
@@ -32,8 +41,9 @@ const roleMiddleware = require("../../middleware/roleMiddleware");
 
 router.post(
   "/",
-  authMiddleware,
-  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "STORE_MANAGER", "STORE_OWNER"),
+  requireAssignedReportStore,
+  requireDailyReportPermission("daily-report:create"),
   createDailyCashReport
 );
 
@@ -43,53 +53,58 @@ router.post(
 
 router.get(
   "/options",
-  authMiddleware,
   roleMiddleware(
     "SUPER_ADMIN",
     "DIRECTOR",
     "MANAGER",
-    "ACCOUNTANT"
+    "ACCOUNTANT",
+    "STORE_MANAGER",
+    "STORE_OWNER"
   ),
+  requireAssignedReportStore,
   getDailyCashReportOptions
 );
 
 router.get(
   "/dashboard",
-  authMiddleware,
   roleMiddleware("SUPER_ADMIN", "DIRECTOR"),
   getCentralizedOperationsDashboard
 );
 
 router.get(
   "/",
-  authMiddleware,
   roleMiddleware(
     "SUPER_ADMIN",
     "DIRECTOR",
     "MANAGER",
-    "ACCOUNTANT"
+    "ACCOUNTANT",
+    "STORE_MANAGER",
+    "STORE_OWNER"
   ),
+  requireAssignedReportStore,
   getDailyCashReports
 );
 
 router.get(
   "/:id/sources",
-  authMiddleware,
-  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "ACCOUNTANT"),
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "ACCOUNTANT", "STORE_MANAGER", "STORE_OWNER"),
+  requireAssignedReportStore,
   getDailyCashReportSources
 );
 
 router.put(
   "/:id/sections/:sectionKey",
-  authMiddleware,
-  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "STORE_MANAGER", "STORE_OWNER"),
+  requireAssignedReportStore,
+  requireDailyReportPermission("daily-report:create"),
   saveDailyCashReportSection
 );
 
 router.post(
   "/:id/submit",
-  authMiddleware,
-  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "STORE_MANAGER", "STORE_OWNER"),
+  requireAssignedReportStore,
+  requireDailyReportPermission("daily-report:create"),
   submitDailyCashReport
 );
 
@@ -99,21 +114,22 @@ router.post(
 
 router.post(
   "/upload",
-  authMiddleware,
-  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR"),
   dailyCashReportUpload.single("file"),
   uploadDailyCashReportFile
 );
 
 router.get(
   "/:id",
-  authMiddleware,
   roleMiddleware(
     "SUPER_ADMIN",
     "DIRECTOR",
     "MANAGER",
-    "ACCOUNTANT"
+    "ACCOUNTANT",
+    "STORE_MANAGER",
+    "STORE_OWNER"
   ),
+  requireAssignedReportStore,
   getDailyCashReportById
 );
 
@@ -123,8 +139,9 @@ router.get(
 
 router.put(
   "/:id",
-  authMiddleware,
-  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "STORE_MANAGER", "STORE_OWNER"),
+  requireAssignedReportStore,
+  requireDailyReportPermission("daily-report:create"),
   updateDailyCashReport
 );
 
@@ -134,9 +151,24 @@ router.put(
 
 router.delete(
   "/:id",
-  authMiddleware,
   roleMiddleware("SUPER_ADMIN"),
   deleteDailyCashReport
+);
+
+router.post(
+  "/:id/approve",
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "STORE_OWNER"),
+  requireAssignedReportStore,
+  requireDailyReportPermission("daily-report:approve"),
+  approveDailyCashReport
+);
+
+router.post(
+  "/:id/reject",
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "STORE_OWNER"),
+  requireAssignedReportStore,
+  requireDailyReportPermission("daily-report:approve"),
+  rejectDailyCashReport
 );
 
 module.exports = router;

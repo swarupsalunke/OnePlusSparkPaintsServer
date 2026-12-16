@@ -129,6 +129,7 @@ const userSchema = new mongoose.Schema(
       enum: [
         "SUPER_ADMIN",
         "DIRECTOR",
+        "STORE_OWNER",
 
         // Manager Roles
         "SALES_MANAGER",

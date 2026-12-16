@@ -39,7 +39,7 @@ exports.getAllFollowUps = async (req, res) => {
       search,
     } = req.query;
 
-    const filter = {};
+    const filter = req.allowedStoreIds ? { storeId: { $in: req.allowedStoreIds } } : {};
 
     if (status && status !== "ALL") {
       filter.status = status;
@@ -419,6 +419,7 @@ exports.getFollowUpStats = async (req, res) => {
       now.getDate() + 1
     );
 
+    const storeFilter = req.allowedStoreIds ? { storeId: { $in: req.allowedStoreIds } } : {};
     const [
       total,
       pending,
@@ -427,26 +428,31 @@ exports.getFollowUpStats = async (req, res) => {
       overdue,
       today,
     ] = await Promise.all([
-      FollowUp.countDocuments(),
+      FollowUp.countDocuments(storeFilter),
 
       FollowUp.countDocuments({
+        ...storeFilter,
         status: "PENDING",
       }),
 
       FollowUp.countDocuments({
+        ...storeFilter,
         status: "IN_PROGRESS",
       }),
 
       FollowUp.countDocuments({
+        ...storeFilter,
         status: "CLOSED",
       }),
 
       FollowUp.countDocuments({
+        ...storeFilter,
         dueDate: { $lt: now },
         status: { $ne: "CLOSED" },
       }),
 
       FollowUp.countDocuments({
+        ...storeFilter,
         dueDate: {
           $gte: startOfDay,
           $lt: endOfDay,

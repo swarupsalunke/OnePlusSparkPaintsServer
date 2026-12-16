@@ -240,7 +240,9 @@ const createInvoice = async (req, res) => {
 // ===============================
 const getFinanceTransactions = async (req, res) => {
   try {
-    const transactions = await FinanceTransaction.find()
+    const transactions = await FinanceTransaction.find(
+      req.allowedStoreIds ? { storeId: { $in: req.allowedStoreIds } } : {}
+    )
       .populate("assignedTo", "name email")
       .populate("storeId", "storeName")
       .sort({ date: -1 });
@@ -267,7 +269,9 @@ const getFinanceTransactions = async (req, res) => {
 // ===============================
 const getFinanceDashboard = async (req, res) => {
   try {
-    const transactions = await FinanceTransaction.find();
+    const transactions = await FinanceTransaction.find(
+      req.allowedStoreIds ? { storeId: { $in: req.allowedStoreIds } } : {}
+    );
 
     // Income
     const totalIncome = transactions

@@ -22,6 +22,12 @@ const changeApproval = (action) => async (req, res) => {
     const Model = models[source];
     const order = await Model.findById(id).lean();
     if (!order) return res.status(404).json({ success: false, message: "Order not found" });
+    if (
+      req.orderActor.allowedStoreIds &&
+      (source !== "admin" || !req.orderActor.allowedStoreIds.includes(String(order.storeId || "")))
+    ) {
+      return res.status(403).json({ success: false, message: "You are not assigned to this order's store" });
+    }
     if (!eligible[source].includes(order.status)) {
       return res.status(409).json({ success: false, message: "This order is not awaiting confirmation" });
     }

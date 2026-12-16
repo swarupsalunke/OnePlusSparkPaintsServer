@@ -9,6 +9,7 @@ const StoreCounter = require("../../models/superadmin/StoreCounter");
 const User = require("../../models/superadmin/User");
 const { syncStoreTally } = require("../../services/storeTallySyncService");
 const { encryptAccountNumber } = require("../../utils/secureBankDetails");
+const { getStoreAccessFilter, ADMIN_ROLES } = require("../../middleware/storeAccessMiddleware");
 
 const storeFields = [
   "storeName",
@@ -42,6 +43,44 @@ const managerUserRoles = [
   "MARKETING_MANAGER",
   "MANAGER",
 ];
+const resolveStoreOwners = async (ownerIds = []) => {
+  if (!Array.isArray(ownerIds)) throw new Error("Store owners must be a list");
+  const ids = normalizeIds(ownerIds);
+  if (ids.length !== ownerIds.length) throw new Error("Select each store owner only once");
+  if (!ids.length) return [];
+  const owners = await User.find({
+    _id: { $in: ids },
+    role: "STORE_OWNER",
+    status: "ACTIVE",
+  }).select("_id");
+  if (owners.length !== ids.length) throw new Error("Select active Store Owner accounts");
+  return ids;
+};
+const sanitizeStoreForUser = (store, user) => {
+  if (
+    !store ||
+    ADMIN_ROLES.includes(user?.role) ||
+    user?.role === "STORE_OWNER" ||
+    user?.permissions?.includes("store:financial:view")
+  ) return store;
+  const data = store.toObject ? store.toObject() : { ...store };
+  delete data.financialSettings;
+  delete data.bankAccounts;
+  delete data.bankDetails;
+  if (data.tallyIntegration) {
+    delete data.tallyIntegration.closingStockValue;
+    delete data.tallyIntegration.valuationDate;
+  }
+  if (data.managerAssignment) {
+    delete data.managerAssignment.fixedMonthlySalary;
+    delete data.managerAssignment.monthlySalesTarget;
+    delete data.managerAssignment.monthlyCollectionTarget;
+    delete data.managerAssignment.expenseApprovalLimit;
+    delete data.managerAssignment.discountApprovalLimit;
+    delete data.managerAssignment.incentivePolicy;
+  }
+  return data;
+};
 
 const nextStoreNumbers = async () => {
   const counter = await StoreCounter.findOneAndUpdate(
@@ -68,9 +107,9 @@ const getActiveEmployees = async (ids) => {
   return employees;
 };
 
-const getStoreOptions = async (_req, res) => {
+const getStoreOptions = async (req, res) => {
   try {
-    const [employees, managers] = await Promise.all([
+    const [employees, managers, owners] = await Promise.all([
       Employee.find({ status: "ACTIVE" })
         .select("employeeId name mobile email designation joiningDate status")
         .sort({ name: 1 }),
@@ -79,6 +118,9 @@ const getStoreOptions = async (_req, res) => {
         role: { $in: managerUserRoles },
       })
         .select("userId name email mobile role department designation status")
+        .sort({ name: 1 }),
+      User.find({ status: "ACTIVE", role: "STORE_OWNER" })
+        .select("userId name email mobile role status")
         .sort({ name: 1 }),
     ]);
     const employeeIds = employees.map((employee) => employee._id);
@@ -92,12 +134,16 @@ const getStoreOptions = async (_req, res) => {
     );
     return res.status(200).json({
       success: true,
-      employees: employees.map((employee) => ({
-        ...employee.toObject(),
-        monthlySalary: salaryByEmployee.get(String(employee._id)) || 0,
-        hasUserAccount: linkedEmployeeIds.has(String(employee._id)),
-      })),
+      employees: employees.map((employee) => {
+        const data = employee.toObject();
+        if (ADMIN_ROLES.includes(req.storeUser?.role)) {
+          data.monthlySalary = salaryByEmployee.get(String(employee._id)) || 0;
+          data.hasUserAccount = linkedEmployeeIds.has(String(employee._id));
+        }
+        return data;
+      }),
       managers,
+      owners,
     });
   } catch (error) {
     console.error("Get store options error:", error);
@@ -190,19 +236,36 @@ const cashierSnapshot = (assignment) => {
 };
 
 const resolveCashierAssignment = async (input = {}, fallbackPrimary = null) => {
-  const primaryId = input.primary || fallbackPrimary || "";
+  const primaryId = input.primary !== undefined ? input.primary || "" : fallbackPrimary || "";
   const alternateId = input.alternate || "";
-  if (alternateId && !primaryId) {
+  const primaryUserId = input.primaryUser || "";
+  const alternateUserId = input.alternateUser || "";
+  if ((primaryId && primaryUserId) || (alternateId && alternateUserId)) {
+    throw new Error("Select only one person for each cashier position");
+  }
+  if ((alternateId || alternateUserId) && !(primaryId || primaryUserId)) {
     throw new Error("Assign a primary cashier before adding an alternate cashier");
   }
-  if ((primaryId || alternateId) && !input.effectiveDate) {
+  if ((primaryId || alternateId || primaryUserId || alternateUserId) && !input.effectiveDate) {
     throw new Error("Cashier assignment effective date is required");
   }
-  if (primaryId && alternateId && String(primaryId) === String(alternateId)) {
-    throw new Error("Primary and alternate cashier must be different employees");
+  if ((primaryId && alternateId && String(primaryId) === String(alternateId)) ||
+      (primaryUserId && alternateUserId && String(primaryUserId) === String(alternateUserId))) {
+    throw new Error("Primary and alternate cashier must be different people");
   }
   const ids = [primaryId, alternateId].filter(Boolean);
   const employees = ids.length ? await getActiveEmployees(ids) : [];
+  const userIds = [primaryUserId, alternateUserId].filter(Boolean);
+  if (userIds.some((id) => !mongoose.isValidObjectId(id))) {
+    throw new Error("Select a valid manager cashier");
+  }
+  const users = userIds.length ? await User.find({
+    _id: { $in: userIds }, status: "ACTIVE", role: { $in: managerUserRoles },
+  }).select("_id employee") : [];
+  if (users.length !== userIds.length) throw new Error("Select an active manager cashier");
+  if (users.some((user) => user.employee && ids.some((id) => String(id) === String(user.employee)))) {
+    throw new Error("Primary and alternate cashier must be different people");
+  }
   const employeeById = new Map(employees.map((employee) => [String(employee._id), employee]));
   if (primaryId && !employeeById.has(String(primaryId))) {
     throw new Error("Select an active primary cashier");
@@ -214,6 +277,8 @@ const resolveCashierAssignment = async (input = {}, fallbackPrimary = null) => {
     assignment: {
       primary: primaryId || null,
       alternate: alternateId || null,
+      primaryUser: primaryUserId || null,
+      alternateUser: alternateUserId || null,
       assignedShift: input.assignedShift || "FULL_DAY",
       effectiveDate: input.effectiveDate ? new Date(input.effectiveDate) : null,
       cashHandlingPermission: input.cashHandlingPermission !== false,
@@ -396,27 +461,6 @@ const managerDetails = async (input) => {
   };
 };
 
-const ensureManagerAssignmentAvailable = async (manager, storeId) => {
-  if (!manager) return;
-  const assignmentFilters = [];
-  if (manager.user) assignmentFilters.push({ "managerAssignment.user": manager.user });
-  if (manager.employee) {
-    assignmentFilters.push(
-      { "managerAssignment.employee": manager.employee },
-      { employeeAssignments: manager.employee },
-      { "employeeAssignmentDetails.employee": manager.employee }
-    );
-  }
-  if (!assignmentFilters.length) return;
-  const conflict = await Store.findOne({
-    _id: { $ne: storeId || null },
-    $or: assignmentFilters,
-  }).select("storeName");
-  if (conflict) {
-    throw new Error(`This manager is already assigned to ${conflict.storeName}. Change that assignment before transferring.`);
-  }
-};
-
 const managerSnapshot = (assignment) => {
   if (!assignment) return null;
   const snapshot = assignment.toObject ? assignment.toObject() : assignment;
@@ -562,6 +606,8 @@ const applyCashierAssignment = (store, resolved, requiresHandoverVerification) =
   const cashierOrShiftChanged =
     String(previousSnapshot.primary || "") !== String(assignmentSnapshot.primary || "") ||
     String(previousSnapshot.alternate || "") !== String(assignmentSnapshot.alternate || "") ||
+    String(previousSnapshot.primaryUser || "") !== String(assignmentSnapshot.primaryUser || "") ||
+    String(previousSnapshot.alternateUser || "") !== String(assignmentSnapshot.alternateUser || "") ||
     previousSnapshot.assignedShift !== assignmentSnapshot.assignedShift;
   if (cashierOrShiftChanged && requiresHandoverVerification && (!handoverVerified || !takeoverVerified)) {
     throw new Error("Verify both cashier handover and takeover before changing cashier or shift");
@@ -700,6 +746,8 @@ const populateStoreForIntegration = (query) =>
     .populate("managerAssignment.employee", "employeeId name designation mobile email status")
     .populate("cashierAssignment.primary", "employeeId name designation mobile status")
     .populate("cashierAssignment.alternate", "employeeId name designation mobile status")
+    .populate("cashierAssignment.primaryUser", "userId name designation mobile status")
+    .populate("cashierAssignment.alternateUser", "userId name designation mobile status")
     .populate("employeeAssignmentDetails.employee", "employeeId name designation mobile joiningDate status")
     .populate("bankAccounts.bankMasterAccount", "accountHolderName bankName branchName accountNumberLast4 ifscCode upiId merchantQrPosId accountType approved isActive");
 
@@ -728,10 +776,11 @@ exports.getStoreIntegrations = async (_req, res) => {
   }
 };
 
-exports.getStores = async (_req, res) => {
+exports.getStores = async (req, res) => {
   try {
-    const stores = await Store.find()
+    const stores = await Store.find(getStoreAccessFilter(req.storeUser))
       .populate("managerAssignment.user", "userId name designation mobile email role department status")
+      .populate("ownerUsers", "userId name email role status")
       .populate("managerAssignment.employee", "employeeId name designation mobile email status")
       .populate("cashier", "employeeId name designation mobile status")
       .populate("employeeAssignments", "employeeId name designation status")
@@ -739,11 +788,18 @@ exports.getStores = async (_req, res) => {
       .populate("employeeAssignmentHistory.employee", "employeeId name designation")
       .populate("cashierAssignment.primary", "employeeId name designation mobile status")
       .populate("cashierAssignment.alternate", "employeeId name designation mobile status")
+      .populate("cashierAssignment.primaryUser", "userId name designation mobile status")
+      .populate("cashierAssignment.alternateUser", "userId name designation mobile status")
       .populate("cashierAssignmentHistory.assignment.primary", "employeeId name")
       .populate("cashierAssignmentHistory.assignment.alternate", "employeeId name")
+      .populate("cashierAssignmentHistory.assignment.primaryUser", "userId name")
+      .populate("cashierAssignmentHistory.assignment.alternateUser", "userId name")
       .populate("bankAccounts.bankMasterAccount", "accountHolderName bankName branchName accountNumberLast4 ifscCode upiId merchantQrPosId accountType approved isActive")
       .sort({ createdAt: -1 });
-    return res.status(200).json({ success: true, stores });
+    return res.status(200).json({
+      success: true,
+      stores: stores.map((store) => sanitizeStoreForUser(store, req.storeUser)),
+    });
   } catch (error) {
     console.error("Get stores error:", error);
     return res.status(500).json({ success: false, message: "Failed to fetch stores" });
@@ -754,8 +810,9 @@ exports.getStoreOptions = getStoreOptions;
 
 exports.getStoreById = async (req, res) => {
   try {
-    const store = await Store.findById(req.params.id)
+    const store = await Store.findOne({ _id: req.params.id, ...getStoreAccessFilter(req.storeUser) })
       .populate("managerAssignment.user", "userId name designation mobile email role department status")
+      .populate("ownerUsers", "userId name email role status")
       .populate("managerAssignment.employee", "employeeId name designation mobile email status")
       .populate("cashier", "employeeId name designation mobile status")
       .populate("employeeAssignments", "employeeId name designation status")
@@ -763,13 +820,17 @@ exports.getStoreById = async (req, res) => {
       .populate("employeeAssignmentHistory.employee", "employeeId name designation")
       .populate("cashierAssignment.primary", "employeeId name designation mobile status")
       .populate("cashierAssignment.alternate", "employeeId name designation mobile status")
+      .populate("cashierAssignment.primaryUser", "userId name designation mobile status")
+      .populate("cashierAssignment.alternateUser", "userId name designation mobile status")
       .populate("cashierAssignmentHistory.assignment.primary", "employeeId name")
       .populate("cashierAssignmentHistory.assignment.alternate", "employeeId name")
+      .populate("cashierAssignmentHistory.assignment.primaryUser", "userId name")
+      .populate("cashierAssignmentHistory.assignment.alternateUser", "userId name")
       .populate("bankAccounts.bankMasterAccount", "accountHolderName bankName branchName accountNumberLast4 ifscCode upiId merchantQrPosId accountType approved isActive")
       .populate("managerAssignmentHistory.assignment.user", "userId name designation mobile email role department")
       .populate("managerAssignmentHistory.assignment.employee", "employeeId name designation mobile");
     if (!store) return res.status(404).json({ success: false, message: "Store not found" });
-    return res.status(200).json({ success: true, store });
+    return res.status(200).json({ success: true, store: sanitizeStoreForUser(store, req.storeUser) });
   } catch (error) {
     console.error("Get store error:", error);
     return res.status(500).json({ success: false, message: "Failed to fetch store" });
@@ -793,7 +854,7 @@ exports.createStore = async (req, res) => {
       (req.body.employeeAssignments || []).map((employee) => ({ employee }));
     const { ids: employeeIds, assignments } = await resolveEmployeeAssignments(assignmentInputs);
     const manager = await managerDetails(req.body.managerAssignment);
-    await ensureManagerAssignmentAvailable(manager, null);
+    const ownerUsers = await resolveStoreOwners(req.body.ownerUsers || []);
     if (manager && employeeIds.some((id) => String(id) === String(manager.employee))) {
       throw new Error("The store manager is counted separately and cannot also be added as store staff");
     }
@@ -812,6 +873,7 @@ exports.createStore = async (req, res) => {
       employeeAssignmentDetails: [],
       cashier: null,
       managerAssignment: manager,
+      ownerUsers,
       managerAssignmentHistory: manager
         ? [{ assignment: manager, effectiveFrom: manager.effectiveDate || new Date() }]
         : [],
@@ -875,6 +937,9 @@ exports.updateStore = async (req, res) => {
     if (req.body.tallyIntegration !== undefined) {
       fields.tallyIntegration = validateTallyIntegration(req.body.tallyIntegration, store.tallyIntegration);
     }
+    if (req.body.ownerUsers !== undefined) {
+      store.ownerUsers = await resolveStoreOwners(req.body.ownerUsers);
+    }
     if (req.body.bankAccounts !== undefined) {
       fields.bankAccounts = await sanitizeBankAccounts(req.body.bankAccounts);
     }
@@ -885,16 +950,22 @@ exports.updateStore = async (req, res) => {
         primary: req.body.cashier,
       };
       cashierData = await resolveCashierAssignment(cashierInput, req.body.cashier);
-      applyCashierAssignment(store, cashierData, Boolean(store.cashierAssignment?.primary || store.cashierAssignment?.alternate));
+      applyCashierAssignment(store, cashierData, Boolean(store.cashierAssignment?.primary || store.cashierAssignment?.alternate || store.cashierAssignment?.primaryUser || store.cashierAssignment?.alternateUser));
     }
     if (req.body.managerAssignment !== undefined) {
       const manager = await managerDetails(req.body.managerAssignment);
       const previous = store.managerAssignment;
+      if (
+        req.storeUser?.role === "STORE_OWNER" &&
+        !req.storeUser.permissions?.includes("incentive:update") &&
+        JSON.stringify(previous?.incentivePolicy || {}) !== JSON.stringify(manager?.incentivePolicy || {})
+      ) {
+        return res.status(403).json({ success: false, message: "Incentive policy changes require separate permission" });
+      }
       const changed =
         String(previous?.employee || "") !== String(manager?.employee || "") ||
         JSON.stringify(managerSnapshot(previous)) !== JSON.stringify(managerSnapshot(manager));
       if (changed) {
-        await ensureManagerAssignmentAvailable(manager, store._id);
         await syncManagerSalary(manager);
         const currentHistory = store.managerAssignmentHistory.find((entry) => !entry.effectiveTo);
         if (currentHistory) currentHistory.effectiveTo = manager?.effectiveDate || new Date();
@@ -913,7 +984,11 @@ exports.updateStore = async (req, res) => {
     }
     Object.assign(store, fields);
     await store.save();
-    return res.status(200).json({ success: true, message: "Store updated successfully", store: publicStore(store) });
+    return res.status(200).json({
+      success: true,
+      message: "Store updated successfully",
+      store: sanitizeStoreForUser(publicStore(store), req.storeUser),
+    });
   } catch (error) {
     console.error("Update store error:", error);
     return res.status(400).json({ success: false, message: error.message || "Failed to update store" });

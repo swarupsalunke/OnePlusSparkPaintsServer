@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
+const mongoose = require("mongoose");
 const {
   decryptAccountNumber,
   encryptAccountNumber,
@@ -14,10 +15,17 @@ const DailyCashReport = require("../models/superadmin/DailyCashReport");
 const Employee = require("../models/superadmin/employeeModel");
 const EmployeeSalary = require("../models/superadmin/employeeSalaryModel");
 const User = require("../models/superadmin/User");
+const FollowUp = require("../models/superadmin/FollowUp");
 const {
   getStoreIntegrations,
   getStoreOptions,
+  updateStore,
 } = require("../controllers/superadmin/storeController");
+const {
+  getStoreAccessFilter,
+  requireFollowUpStoreAccess,
+} = require("../middleware/storeAccessMiddleware");
+const { createDailyCashReport } = require("../controllers/superadmin/dailyCashReportController");
 
 const withEncryptionKey = (t) => {
   const previousKey = process.env.BANK_MASTER_ENCRYPTION_KEY;
@@ -99,10 +107,11 @@ test("store options return active manager-role users with role and department", 
   let userFilter;
   t.mock.method(Employee, "find", () => query([]));
   t.mock.method(User, "find", (filter) => {
-    if (filter.role) {
+    if (filter.role?.$in) {
       userFilter = filter;
       return query([activeManager]);
     }
+    if (filter.role === "STORE_OWNER") return query([]);
     return { select: async () => [] };
   });
   t.mock.method(EmployeeSalary, "find", () => ({
@@ -113,7 +122,7 @@ test("store options return active manager-role users with role and department", 
     json(body) { this.body = body; return this; },
   };
 
-  await getStoreOptions({}, res);
+  await getStoreOptions({ storeUser: { role: "SUPER_ADMIN" } }, res);
 
   assert.equal(res.statusCode, 200);
   assert.equal(userFilter.status, "ACTIVE");
@@ -127,6 +136,61 @@ test("store and daily-report schemas preserve User managers alongside legacy Emp
   assert.equal(managerSchema.path("user").options.ref, "User");
   assert.equal(managerSchema.path("employee").options.ref, "Employee");
   assert.equal(DailyCashReport.schema.path("storeManagerUserId").options.ref, "User");
+  assert.equal(Store.schema.path("ownerUsers").embeddedSchemaType.options.ref, "User");
+  assert.equal(managerSchema.path("user").options.unique, undefined);
+  assert.equal(FollowUp.schema.path("storeId").options.ref, "Store");
+  assert.ok(User.schema.path("role").enumValues.includes("STORE_OWNER"));
+});
+
+test("store access filters limit owners and managers to their assigned stores", () => {
+  const ownerId = new mongoose.Types.ObjectId();
+  const managerId = new mongoose.Types.ObjectId();
+  const employeeId = new mongoose.Types.ObjectId();
+
+  assert.deepEqual(getStoreAccessFilter({ _id: ownerId, role: "STORE_OWNER" }), {
+    ownerUsers: ownerId,
+  });
+  assert.deepEqual(getStoreAccessFilter({
+    _id: managerId,
+    employee: employeeId,
+    role: "STORE_MANAGER",
+  }), {
+    $or: [
+      { "managerAssignment.user": managerId },
+      { "managerAssignment.employee": employeeId },
+    ],
+  });
+  assert.deepEqual(getStoreAccessFilter({ _id: managerId, role: "STORE_MANAGER" }), {
+    $or: [{ "managerAssignment.user": managerId }],
+  });
+});
+
+test("store managers cannot access recovery follow-ups for an unassigned store", async (t) => {
+  const assignedStoreId = new mongoose.Types.ObjectId();
+  const otherStoreId = new mongoose.Types.ObjectId();
+  t.mock.method(Store, "find", () => ({
+    select() { return this; },
+    lean: async () => [{ _id: assignedStoreId }],
+  }));
+  t.mock.method(FollowUp, "findById", () => ({
+    select() { return this; },
+    lean: async () => ({ storeId: otherStoreId }),
+  }));
+  const req = {
+    storeUser: { _id: new mongoose.Types.ObjectId(), role: "STORE_MANAGER" },
+    params: { id: new mongoose.Types.ObjectId().toString() },
+    body: {},
+  };
+  const res = {
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  let nextCalled = false;
+
+  await requireFollowUpStoreAccess(req, res, () => { nextCalled = true; });
+
+  assert.equal(res.statusCode, 403);
+  assert.equal(nextCalled, false);
 });
 
 test("store options identify employees who already have a linked user account", async (t) => {
@@ -144,8 +208,85 @@ test("store options identify employees who already have a linked user account", 
     json(body) { this.body = body; return this; },
   };
 
-  await getStoreOptions({}, res);
+  await getStoreOptions({ storeUser: { role: "SUPER_ADMIN" } }, res);
 
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.employees[0].hasUserAccount, true);
+});
+
+test("cashier assignment saves a manager and an employee and enforces handover and distinct people", async (t) => {
+  const managerId = new mongoose.Types.ObjectId();
+  const employeeId = new mongoose.Types.ObjectId();
+  const oldEmployeeId = new mongoose.Types.ObjectId();
+  const store = new Store({
+    storeName: "Example", storeType: "Retail Store", address: "Address",
+    cashier: oldEmployeeId,
+    cashierAssignment: { primary: oldEmployeeId, effectiveDate: new Date("2026-01-01") },
+  });
+  t.mock.method(Store, "findById", () => ({ select: async () => store }));
+  t.mock.method(store, "save", async () => store);
+  t.mock.method(Employee, "find", async () => [{ _id: employeeId }]);
+  let linkedEmployee = null;
+  t.mock.method(User, "find", () => ({ select: async () => [{ _id: managerId, employee: linkedEmployee }] }));
+  const response = () => ({
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  });
+  const assignment = {
+    primary: "", primaryUser: String(managerId), alternate: String(employeeId),
+    effectiveDate: "2026-01-02", handoverVerified: true, takeoverVerified: true,
+  };
+  let res = response();
+  await updateStore({ params: { id: String(store._id) }, body: { cashier: String(oldEmployeeId), cashierAssignment: assignment } }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(String(store.cashierAssignment.primaryUser), String(managerId));
+  assert.equal(String(store.cashierAssignment.alternate), String(employeeId));
+  assert.equal(store.cashier, null);
+  assert.equal(String(store.cashierAssignmentHistory.at(-1).assignment.primaryUser), String(managerId));
+
+  res = response();
+  await updateStore({ params: { id: String(store._id) }, body: { cashierAssignment: { ...assignment, primaryUser: "", primary: String(employeeId), alternate: "", handoverVerified: false } } }, res);
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.message, /handover and takeover/);
+
+  linkedEmployee = employeeId;
+  res = response();
+  await updateStore({ params: { id: String(store._id) }, body: { cashierAssignment: assignment } }, res);
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.message, /different people/);
+});
+
+test("daily reports select the assigned manager or employee for the shift", async (t) => {
+  const storeId = new mongoose.Types.ObjectId();
+  const managerId = new mongoose.Types.ObjectId();
+  const employeeId = new mongoose.Types.ObjectId();
+  const assignment = { primaryUser: managerId, alternate: employeeId, assignedShift: "MORNING", dailyReportPermission: true };
+  const store = { _id: storeId, storeName: "Example", cashierAssignment: assignment, managerAssignment: { user: managerId }, employeeAssignmentDetails: [] };
+  t.mock.method(Store, "findOne", () => ({
+    select() { return this; }, populate() { return this; }, lean: async () => store,
+  }));
+  t.mock.method(User, "findOne", () => ({ select: async () => ({ _id: managerId, name: "Manager" }) }));
+  t.mock.method(Employee, "findOne", () => ({ select: async () => ({ _id: employeeId, name: "Employee" }) }));
+  t.mock.method(DailyCashReport, "findOne", () => ({ sort: async () => null }));
+  t.mock.method(DailyCashReport, "create", async (data) => data);
+  const response = () => ({
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  });
+  const body = { reportDate: "2026-01-02", reportTime: "09:00", shift: "Morning", branch: "Example", storeName: "Example", storeId: String(storeId), openingCashBalance: 0 };
+  let res = response();
+  await createDailyCashReport({ body: { ...body, cashierId: String(managerId) } }, res);
+  assert.equal(res.statusCode, 201);
+  assert.equal(String(res.body.report.cashierId), String(managerId));
+  res = response();
+  await createDailyCashReport({ body: { ...body, shift: "Evening", cashierEmployeeId: String(employeeId) } }, res);
+  assert.equal(res.statusCode, 201);
+  assert.equal(String(res.body.report.cashierEmployeeId), String(employeeId));
+  res = response();
+  await createDailyCashReport({ body: { ...body, shift: "Evening", cashierId: String(managerId) } }, res);
+  assert.equal(res.statusCode, 400);
+  assignment.dailyReportPermission = false;
+  res = response();
+  await createDailyCashReport({ body: { ...body, cashierId: String(managerId) } }, res);
+  assert.equal(res.statusCode, 400);
 });

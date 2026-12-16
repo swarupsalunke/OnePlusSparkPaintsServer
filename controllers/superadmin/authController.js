@@ -106,6 +106,7 @@ const registerUser = async (req, res) => {
         email: user.email,
         mobile: user.mobile,
         role: user.role,
+        permissions: user.permissions || [],
         status: user.status,
       },
     });

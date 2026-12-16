@@ -879,12 +879,17 @@ const getDailyCashReportOptions = async (req, res) => {
   try {
     const [stores, cashiers, employees] =
       await Promise.all([
-        Store.find({ status: "ACTIVE" })
-          .select("storeName storeCode city managerAssignment.name managerAssignment.user managerAssignment.employee managerAssignment.designation employeeAssignmentDetails.employee employeeAssignmentDetails.name employeeAssignmentDetails.designation employeeAssignmentDetails.employmentStatus cashierAssignment.primary cashierAssignment.alternate cashierAssignment.assignedShift cashierAssignment.dailyReportPermission financialSettings.dailyOpeningCash tallyIntegration.closingStockValue tallyIntegration.valuationDate tallyIntegration.godownLocation")
+        Store.find({
+          status: "ACTIVE",
+          ...(req.allowedStoreIds ? { _id: { $in: req.allowedStoreIds } } : {}),
+        })
+          .select("storeName storeCode city managerAssignment.name managerAssignment.user managerAssignment.employee managerAssignment.designation employeeAssignmentDetails.employee employeeAssignmentDetails.name employeeAssignmentDetails.designation employeeAssignmentDetails.employmentStatus cashierAssignment.primary cashierAssignment.alternate cashierAssignment.primaryUser cashierAssignment.alternateUser cashierAssignment.assignedShift cashierAssignment.dailyReportPermission financialSettings.dailyOpeningCash tallyIntegration.closingStockValue tallyIntegration.valuationDate tallyIntegration.godownLocation")
           .populate("managerAssignment.user", "name userId role department")
           .populate("managerAssignment.employee", "name employeeId")
           .populate("cashierAssignment.primary", "name employeeId status")
           .populate("cashierAssignment.alternate", "name employeeId status")
+          .populate("cashierAssignment.primaryUser", "name userId status")
+          .populate("cashierAssignment.alternateUser", "name userId status")
           .populate("employeeAssignmentDetails.employee", "name employeeId designation status")
           .sort({ storeName: 1 })
           .lean(),
@@ -902,10 +907,39 @@ const getDailyCashReportOptions = async (req, res) => {
       ]);
 
     const { branches, storesByBranch } = buildStoreReportOptions(stores);
+    let visibleCashiers = cashiers;
+    let visibleEmployees = employees;
+    if (req.allowedStoreIds) {
+      const userIds = new Set(
+        stores.flatMap((store) => [
+          store.managerAssignment?.user?._id || store.managerAssignment?.user,
+          store.cashierAssignment?.primaryUser?._id || store.cashierAssignment?.primaryUser,
+          store.cashierAssignment?.alternateUser?._id || store.cashierAssignment?.alternateUser,
+        ]).filter(Boolean).map(String)
+      );
+      const employeeIds = new Set(
+        stores.flatMap((store) => [
+          store.managerAssignment?.employee?._id || store.managerAssignment?.employee,
+          store.cashierAssignment?.primary?._id || store.cashierAssignment?.primary,
+          store.cashierAssignment?.alternate?._id || store.cashierAssignment?.alternate,
+          ...(store.employeeAssignmentDetails || []).map((assignment) =>
+            assignment.employee?._id || assignment.employee
+          ),
+        ]).filter(Boolean).map(String)
+      );
+      visibleCashiers = cashiers.filter((cashier) => userIds.has(String(cashier._id)));
+      visibleEmployees = employees.filter((employee) => employeeIds.has(String(employee._id)));
+    }
 
     let previousClosing = null;
     const { branch, storeName, reportDate, reportTime } = req.query;
     if (branch && storeName && reportDate && reportTime) {
+      if (
+        req.allowedStoreIds &&
+        !stores.some((store) => store.storeName === storeName && store.storeName === branch)
+      ) {
+        return res.status(403).json({ success: false, message: "You are not assigned to the selected store" });
+      }
       const previousReport = await getPreviousSubmittedClosing({
         branch,
         storeName,
@@ -925,8 +959,8 @@ const getDailyCashReportOptions = async (req, res) => {
       branches,
       storesByBranch,
       stores,
-      cashiers,
-      employees,
+      cashiers: visibleCashiers,
+      employees: visibleEmployees,
       previousClosing,
     });
   } catch (error) {
@@ -959,6 +993,16 @@ const validateReportSelection = async ({
     return { error: "Select a registered store for this branch." };
   }
 
+  const assignment = store.cashierAssignment || {};
+  const shiftKey = String(shift || "").toUpperCase().replace(/\s+/g, "_");
+  const matchesShift = assignment.assignedShift === "FULL_DAY" || assignment.assignedShift === shiftKey;
+  const primary = { employee: assignment.primary, user: assignment.primaryUser };
+  const alternate = { employee: assignment.alternate, user: assignment.alternateUser };
+  const hasPerson = (slot) => slot.employee || slot.user;
+  const expected = matchesShift
+    ? (hasPerson(primary) ? primary : alternate)
+    : (hasPerson(alternate) ? alternate : primary);
+
   if (cashierEmployeeId) {
     if (!mongoose.isValidObjectId(cashierEmployeeId)) {
       return { error: "Select the cashier assigned to this store." };
@@ -967,12 +1011,6 @@ const validateReportSelection = async ({
       store.cashierAssignment?.primary,
       store.cashierAssignment?.alternate,
     ].filter(Boolean).map(String);
-    const shiftKey = String(shift || "").toUpperCase().replace(/\s+/g, "_");
-    const matchesShift = store.cashierAssignment?.assignedShift === "FULL_DAY" ||
-      store.cashierAssignment?.assignedShift === shiftKey;
-    const expectedCashier = matchesShift
-      ? store.cashierAssignment?.primary || store.cashierAssignment?.alternate
-      : store.cashierAssignment?.alternate || store.cashierAssignment?.primary;
     const cashier = await Employee.findOne({
       _id: cashierEmployeeId,
       status: "ACTIVE",
@@ -980,7 +1018,7 @@ const validateReportSelection = async ({
     if (
       !cashier ||
       !assignedCashiers.includes(String(cashier._id)) ||
-      String(expectedCashier) !== String(cashier._id) ||
+      String(expected.employee) !== String(cashier._id) ||
       store.cashierAssignment?.dailyReportPermission === false
     ) {
       return { error: "The selected employee is not an active daily-report cashier assigned to this store." };
@@ -1006,13 +1044,20 @@ const validateReportSelection = async ({
     return { error: "Select an authorized cashier." };
   }
 
-  const cashierBranches = [store.city, store.storeName].filter(Boolean);
-  const cashier = await User.findOne({
-    _id: cashierId,
-    role: { $in: authorizedCashierRoles },
-    status: "ACTIVE",
-    branch: { $in: cashierBranches },
-  }).select("_id name");
+  const hasAssignedUser = Boolean(primary.user || alternate.user);
+  if (hasAssignedUser &&
+      (String(expected.user) !== String(cashierId) || assignment.dailyReportPermission === false)) {
+    return { error: "The selected user is not an active daily-report cashier assigned to this store." };
+  }
+  const cashierFilter = hasAssignedUser
+    ? { _id: cashierId, status: "ACTIVE" }
+    : {
+      _id: cashierId,
+      role: { $in: authorizedCashierRoles },
+      status: "ACTIVE",
+      branch: { $in: [store.city, store.storeName].filter(Boolean) },
+    };
+  const cashier = await User.findOne(cashierFilter).select("_id name");
 
   if (!cashier) {
     return {
@@ -1207,7 +1252,7 @@ const getDailyCashReports = async (req, res) => {
       managerName,
     } = req.query;
 
-    const filter = {};
+    const filter = req.allowedStoreIds ? { storeId: { $in: req.allowedStoreIds } } : {};
 
     if (status) {
       filter.status = status;
@@ -1340,8 +1385,8 @@ const updateDailyCashReport = async (req, res) => {
 
     const nextBranch = updateData.branch || existingReport.branch;
     const nextStoreName = updateData.storeName || existingReport.storeName;
-    const nextCashierId = updateData.cashierId ?? existingReport.cashierId;
-    const nextCashierEmployeeId = updateData.cashierEmployeeId ?? existingReport.cashierEmployeeId;
+    const nextCashierId = updateData.cashierId !== undefined ? updateData.cashierId : existingReport.cashierId;
+    const nextCashierEmployeeId = updateData.cashierEmployeeId !== undefined ? updateData.cashierEmployeeId : existingReport.cashierEmployeeId;
     if (updateData.branch || updateData.storeName || updateData.storeId || updateData.cashierId || updateData.cashierEmployeeId || updateData.shift) {
       const selection = await validateReportSelection({
         branch: nextBranch,
