@@ -50,6 +50,7 @@ const uploadImportCsv = multer({
 
 const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
+const { loadStoreAccessUser } = require("../../middleware/storeAccessMiddleware");
 
 // ==========================================
 // CREATE USER
@@ -129,10 +130,12 @@ router.post(
 router.get(
   "/stats",
   authMiddleware,
+  loadStoreAccessUser,
   roleMiddleware(
     "SUPER_ADMIN",
     "DIRECTOR",
-    "MANAGER"
+    "MANAGER",
+    "STORE_MANAGER"
   ),
   getUserStats
 );

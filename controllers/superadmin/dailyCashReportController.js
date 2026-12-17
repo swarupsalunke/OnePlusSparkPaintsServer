@@ -1403,7 +1403,7 @@ const getDailyCashReportOptions = async (req, res) => {
           status: "ACTIVE",
           ...(req.allowedStoreIds ? { _id: { $in: req.allowedStoreIds } } : {}),
         })
-          .select("storeName storeCode city managerAssignment.name managerAssignment.user managerAssignment.employee managerAssignment.designation employeeAssignmentDetails.employee employeeAssignmentDetails.name employeeAssignmentDetails.designation employeeAssignmentDetails.employmentStatus cashierAssignment.primary cashierAssignment.alternate cashierAssignment.primaryUser cashierAssignment.alternateUser cashierAssignment.assignedShift cashierAssignment.dailyReportPermission financialSettings.dailyOpeningCash tallyIntegration.closingStockValue tallyIntegration.valuationDate tallyIntegration.godownLocation")
+          .select("storeName storeCode city ownershipType managerAssignment.name managerAssignment.user managerAssignment.employee managerAssignment.designation employeeAssignmentDetails.employee employeeAssignmentDetails.name employeeAssignmentDetails.designation employeeAssignmentDetails.employmentStatus cashierAssignment.primary cashierAssignment.alternate cashierAssignment.primaryUser cashierAssignment.alternateUser cashierAssignment.assignedShift cashierAssignment.dailyReportPermission financialSettings.dailyOpeningCash tallyIntegration.closingStockValue tallyIntegration.valuationDate tallyIntegration.godownLocation")
           .populate("managerAssignment.user", "name userId role department")
           .populate("managerAssignment.employee", "name employeeId")
           .populate("cashierAssignment.primary", "name employeeId status")

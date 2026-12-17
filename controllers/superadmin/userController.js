@@ -12,6 +12,10 @@ const RewardTransaction = require("../../models/superadmin/RewardTransaction");
 const PainterProfile = require("../../models/painter/PainterProfile");
 const DealerRegistration = require("../../models/salesExecutive/DealerRegistration");
 const PainterRegistration = require("../../models/salesExecutive/PainterRegistration");
+const {
+  getStoreAccessFilter,
+  STORE_MANAGER_ROLES,
+} = require("../../middleware/storeAccessMiddleware");
 
 const USER_ACTIVITY_TYPES = [
   "Notes Added",
@@ -1536,6 +1540,14 @@ const requestKycCorrection = async (req, res) => {
 
 const getUserStats = async (req, res) => {
   try {
+    const isStoreManager = STORE_MANAGER_ROLES.includes(req.storeUser?.role);
+    const assignedStoreIds = isStoreManager
+      ? (await Store.find(getStoreAccessFilter(req.storeUser)).select("_id").lean())
+        .map((store) => store._id)
+      : [];
+    const orderFilter = isStoreManager
+      ? { storeId: { $in: assignedStoreIds } }
+      : {};
     const { fromDate: requestedFromDate, toDate: requestedToDate } = req.query;
     const hasDateRange =
       requestedFromDate !== undefined || requestedToDate !== undefined;
@@ -1598,19 +1610,20 @@ const getUserStats = async (req, res) => {
     // BASIC COUNTS
     // ==========================================
 
-    const totalUsers = await User.countDocuments();
+    const totalUsers = isStoreManager ? null : await User.countDocuments();
 
-    const totalDealers = await User.countDocuments({
-      role: "DEALER",
-    });
+    const totalDealers = isStoreManager
+      ? (await Order.distinct("dealer", orderFilter)).length
+      : await User.countDocuments({ role: "DEALER" });
 
-    const totalOrders = await Order.countDocuments();
+    const totalOrders = await Order.countDocuments(orderFilter);
 
     // ==========================================
     // TOTAL SALES
     // ==========================================
 
     const totalSalesResult = await Order.aggregate([
+      ...(isStoreManager ? [{ $match: orderFilter }] : []),
       {
         $group: {
           _id: null,
@@ -1636,6 +1649,7 @@ const getUserStats = async (req, res) => {
     const salesData = await Order.aggregate([
       {
         $match: {
+          ...orderFilter,
           orderDate: {
             $gte: startDate,
             $lt: endDate,
@@ -1708,13 +1722,18 @@ const getUserStats = async (req, res) => {
 
     const orderStatusPipeline = [];
 
-    if (hasDateRange) {
+    if (hasDateRange || isStoreManager) {
       orderStatusPipeline.push({
         $match: {
-          orderDate: {
-            $gte: startDate,
-            $lt: endDate,
-          },
+          ...orderFilter,
+          ...(hasDateRange
+            ? {
+                orderDate: {
+                  $gte: startDate,
+                  $lt: endDate,
+                },
+              }
+            : {}),
         },
       });
     }
@@ -1759,6 +1778,7 @@ const getUserStats = async (req, res) => {
 
     const topSellingProducts =
       await Order.aggregate([
+        ...(isStoreManager ? [{ $match: orderFilter }] : []),
         {
           $unwind: "$items",
         },
@@ -1833,6 +1853,7 @@ const getUserStats = async (req, res) => {
     // ==========================================
 
     const topDealers = await Order.aggregate([
+      ...(isStoreManager ? [{ $match: orderFilter }] : []),
       {
         $group: {
           _id: "$dealer",
@@ -1895,7 +1916,7 @@ const getUserStats = async (req, res) => {
     // RECENT ACTIVITIES
     // ==========================================
 
-    const recentActivities = await Order.find()
+    const recentActivities = await Order.find(orderFilter)
       .populate("dealer", "name")
       .sort({
         createdAt: -1,
@@ -1968,7 +1989,7 @@ const getUserStats = async (req, res) => {
     // SYSTEM OVERVIEW
     // ==========================================
 
-    const systemOverview = [
+    const systemOverview = isStoreManager ? [] : [
       {
         name: "Database",
         status: "active",
@@ -2004,7 +2025,7 @@ const getUserStats = async (req, res) => {
     // TOTAL REWARDS
     // ==========================================
 
-    const totalRewards =
+    const totalRewards = isStoreManager ? null :
       await RewardTransaction.countDocuments({
         transactionType: "ADD",
       });
@@ -2013,11 +2034,11 @@ const getUserStats = async (req, res) => {
     // USER STATUS
     // ==========================================
 
-    const activeUsers = await User.countDocuments({
+    const activeUsers = isStoreManager ? null : await User.countDocuments({
       status: "ACTIVE",
     });
 
-    const inactiveUsers =
+    const inactiveUsers = isStoreManager ? null :
       await User.countDocuments({
         status: "INACTIVE",
       });
@@ -2026,19 +2047,19 @@ const getUserStats = async (req, res) => {
     // KYC
     // ==========================================
 
-    const pendingKyc = await User.countDocuments({
+    const pendingKyc = isStoreManager ? null : await User.countDocuments({
       kycStatus: "PENDING",
     });
 
-    const approvedKyc = await User.countDocuments({
+    const approvedKyc = isStoreManager ? null : await User.countDocuments({
       kycStatus: "APPROVED",
     });
 
-    const rejectedKyc = await User.countDocuments({
+    const rejectedKyc = isStoreManager ? null : await User.countDocuments({
       kycStatus: "REJECTED",
     });
 
-    const correctionRequired =
+    const correctionRequired = isStoreManager ? null :
       await User.countDocuments({
         kycStatus: "CORRECTION_REQUIRED",
       });
