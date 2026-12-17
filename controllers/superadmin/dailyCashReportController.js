@@ -18,14 +18,37 @@ const reportSectionKeys = [
   "purchases",
   "payments",
   "expenses",
+  "bankTransactions",
   "attendance",
   "stock",
   "returns",
   "commission",
+  "customerActivity",
+  "painterActivity",
   "cash",
   "tally",
   "submission",
 ];
+const dailyTransactionTypes = [
+  "CASH_SALE",
+  "ONLINE_SALE",
+  "CREDIT_SALE",
+  "CREDIT_RECOVERY",
+  "ADVANCE_RECEIVED",
+  "CASH_RECEIVED_FROM_COMPANY",
+  "BANK_WITHDRAWAL",
+  "CASH_EXPENSE",
+  "CASH_DEPOSIT",
+  "CUSTOMER_REFUND",
+  "SUPPLIER_PAYMENT",
+  "PAINTER_CASHBACK_PAID",
+  "CASH_TRANSFER_TO_COMPANY",
+];
+const legacyReportSectionKeys = reportSectionKeys.filter((key) =>
+  !["transactions", "bankTransactions", "customerActivity", "painterActivity"].includes(key)
+);
+const getRequiredReportSectionKeys = (report) =>
+  report.operationsVersion >= 2 ? reportSectionKeys : legacyReportSectionKeys;
 
 // ==========================================
 // HELPER FUNCTIONS
@@ -290,7 +313,10 @@ const saveDailyCashReportSection = async (req, res) => {
 
     const report = await DailyCashReport.findById(id);
     if (!report) return res.status(404).json({ success: false, message: "Daily cash report not found" });
-    if (["APPROVED", "REJECTED"].includes(report.status)) report.status = "SUBMITTED";
+    if (report.status === "APPROVED") {
+      return res.status(409).json({ success: false, message: "Approved reports are locked and cannot be changed" });
+    }
+    if (["VERIFIED", "REJECTED"].includes(report.status)) report.status = "SUBMITTED";
 
     const sources = await getDailyCashReportSourceData(report.toObject());
     const sourceSnapshot = makeSectionSourceSnapshot(sectionKey, sources);
@@ -309,9 +335,35 @@ const saveDailyCashReportSection = async (req, res) => {
     )) {
       return res.status(400).json({ success: false, message: "Manual row amounts and quantities must be non-negative numbers" });
     }
+    const allowedPaymentModes = ["CASH", "UPI", "CARD", "NET_BANKING", "CHEQUE", "OTHER"];
+    if (manualRows.some((item) => {
+      const mode = item.paymentMode || item.refundMode;
+      if (!mode) return false;
+      const allowedModes = sectionKey === "sales" ? [...allowedPaymentModes, "CREDIT"] : allowedPaymentModes;
+      return !allowedModes.includes(String(mode).toUpperCase());
+    })) {
+      return res.status(400).json({ success: false, message: "Select a valid payment mode for every transaction" });
+    }
+    if (sectionKey === "attendance" && manualRows.some((item) =>
+      !["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "WEEKLY_OFF"].includes(item.status)
+    )) {
+      return res.status(400).json({ success: false, message: "Select a valid attendance status for every employee" });
+    }
+    if (sectionKey === "stock" && manualRows.some((item) =>
+      !["INWARD", "OUTWARD", "TRANSFER", "DAMAGE", "CLOSING"].includes(item.movementType)
+    )) {
+      return res.status(400).json({ success: false, message: "Select a valid stock movement type for every entry" });
+    }
     const linkedReferences = Object.values(sourceSnapshot).flat().map((item) =>
       String(item.reference || "").trim().toLowerCase()
     ).filter(Boolean);
+    linkedReferences.push(
+      ...(report.transactions || []).flatMap((transaction) =>
+        [transaction.invoiceNumber, transaction.bankReferenceNumber]
+          .map((value) => String(value || "").trim().toLowerCase())
+          .filter(Boolean)
+      )
+    );
     const duplicateManual = manualRows.some((item) =>
       [item.invoiceNo, item.billNo, item.referenceNo, item.receiptNo]
         .some((value) => value && linkedReferences.includes(String(value).trim().toLowerCase()))
@@ -324,14 +376,17 @@ const saveDailyCashReportSection = async (req, res) => {
     }
 
     const requiredFields = {
-      sales: ["invoiceNo", "amount"],
+      sales: ["invoiceNo", "amount", "paymentMode"],
       purchases: ["billNo", "vendorName", "amount"],
       payments: ["amount", "paymentMode"],
       expenses: ["expenseHead", "amount", "paymentMode"],
+      bankTransactions: ["transactionType", "amount", "referenceNo"],
       attendance: ["employeeName", "status"],
       stock: ["productName", "movementType", "quantity", "unit"],
       returns: ["invoiceNo", "amount", "refundMode"],
       commission: ["payee", "amount"],
+      customerActivity: ["activityType", "customerName", "comments"],
+      painterActivity: ["activityType", "painterName", "activityDetails"],
     }[sectionKey] || [];
     const completeManualRows = manualRows.length > 0 && manualRows.every((item) =>
       requiredFields.every((field) => item[field] !== undefined && String(item[field]).trim() !== "")
@@ -345,20 +400,47 @@ const saveDailyCashReportSection = async (req, res) => {
       sectionKey === "attendance" && Array.isArray(data.advanceSalary) && data.advanceSalary.length) {
       nextData.noActivity = false;
     }
+    if (["customerActivity", "painterActivity"].includes(sectionKey) && manualRows.length) {
+      const allowedTypes = sectionKey === "customerActivity"
+        ? ["ENQUIRY", "QUOTATION", "ORDER", "FOLLOW_UP", "SITE_VISIT"]
+        : ["NEW_REGISTRATION", "PAINTER_VISIT", "SPARK_CLUB"];
+      if (manualRows.some((item) => !allowedTypes.includes(item.activityType))) {
+        return res.status(400).json({ success: false, message: "Select a valid activity type for every activity entry" });
+      }
+    }
+    if (sectionKey === "bankTransactions" && manualRows.some((item) =>
+      !["DEPOSIT", "WITHDRAWAL"].includes(item.transactionType)
+    )) {
+      return res.status(400).json({ success: false, message: "Bank transaction must be a deposit or withdrawal" });
+    }
     let complete = Boolean(nextData.noActivity === true && !manualRows.length && !hasSources) ||
       completeManualRows ||
       (!manualRows.length && hasSources);
     if (sectionKey === "opening") {
-      complete = Boolean(report.reportDate && report.reportTime && report.storeName && report.cashierName);
+      const hasDailyTasks = typeof data.dailyTasks === "string" && data.dailyTasks.trim();
+      nextData.noDailyTasks = data.noDailyTasks === true && !hasDailyTasks;
+      complete = Boolean(
+        report.reportDate &&
+        report.reportTime &&
+        report.storeName &&
+        report.cashierName &&
+        Boolean(report.openingPhoto?.fileUrl) &&
+        (hasDailyTasks || nextData.noDailyTasks)
+      );
     } else if (sectionKey === "cash") {
       const actualCash = Number(data.actualClosingCash);
+      const closingDifference = actualCash - toNumber(report.closingBalance);
+      const cashDifferenceReason = String(data.cashDifferenceReason || "").trim();
       complete = data.actualClosingCash !== "" && data.actualClosingCash != null &&
         Number.isFinite(actualCash) && actualCash >= 0 &&
-        /^\d{2}:\d{2}$/.test(data.actualClosingTime || "");
+        /^\d{2}:\d{2}$/.test(data.actualClosingTime || "") &&
+        Boolean(report.closingPhoto?.fileUrl) &&
+        (closingDifference >= 0 || Boolean(cashDifferenceReason));
       if (complete) {
         report.actualClosingCash = actualCash;
         report.actualClosingTime = data.actualClosingTime;
-        report.closingDifference = Number((actualCash - toNumber(report.closingBalance)).toFixed(2));
+        report.closingDifference = Number(closingDifference.toFixed(2));
+        report.cashDifferenceReason = cashDifferenceReason;
       }
     } else if (sectionKey === "tally") {
       const hasManualValue = data.manualValue !== "" && data.manualValue != null &&
@@ -368,8 +450,14 @@ const saveDailyCashReportSection = async (req, res) => {
         (hasManualValue ? Number(data.manualValue) : null);
       report.tallyValuationDate = sources.tally?.valuationDate || null;
     } else if (sectionKey === "submission") {
-      complete = Boolean(report.openingPhoto?.fileUrl && report.closingPhoto?.fileUrl);
-      if (typeof data.remarks === "string") report.remarks = data.remarks.trim();
+      const hasRemarks = ["remarks", "issues", "pendingWork", "tomorrowPlan"]
+        .some((field) => typeof data[field] === "string" && data[field].trim());
+      nextData.noRemarks = data.noRemarks === true && !hasRemarks;
+      complete = hasRemarks || nextData.noRemarks;
+      report.remarks = ["remarks", "issues", "pendingWork", "tomorrowPlan"]
+        .map((field) => typeof data[field] === "string" ? data[field].trim() : "")
+        .filter(Boolean)
+        .join("\n");
     }
 
     if (sectionKey === "sales") {
@@ -397,6 +485,23 @@ const saveDailyCashReportSection = async (req, res) => {
         billAttachment: item.billAttachment || "",
         remarks: item.remarks || "",
       }));
+    } else if (sectionKey === "bankTransactions") {
+      report.cashTransfersOut = manualRows
+        .filter((item) => item.transactionType === "DEPOSIT")
+        .map((item) => ({
+          to: item.bankName || "Bank deposit",
+          amount: toNumber(item.amount),
+          referenceNo: item.referenceNo || "",
+          remarks: item.remarks || "",
+        }));
+      report.cashTransfersIn = manualRows
+        .filter((item) => item.transactionType === "WITHDRAWAL")
+        .map((item) => ({
+          from: item.bankName || "Bank withdrawal",
+          amount: toNumber(item.amount),
+          referenceNo: item.referenceNo || "",
+          remarks: item.remarks || "",
+        }));
     } else if (sectionKey === "purchases") {
       report.purchaseBills = manualRows.map((item) => ({
         vendorName: item.vendorName || "",
@@ -496,10 +601,13 @@ const submitDailyCashReport = async (req, res) => {
   try {
     const report = await DailyCashReport.findById(req.params.id);
     if (!report) return res.status(404).json({ success: false, message: "Daily cash report not found" });
+    if (report.status === "APPROVED") {
+      return res.status(409).json({ success: false, message: "Approved reports are locked and cannot be changed" });
+    }
     const completeSections = new Set(
       (report.sectionProgress || []).filter((section) => section.status === "COMPLETE").map((section) => section.key)
     );
-    const pending = reportSectionKeys.filter((key) => !completeSections.has(key));
+    const pending = getRequiredReportSectionKeys(report).filter((key) => !completeSections.has(key));
     if (pending.length) {
       return res.status(400).json({
         success: false,
@@ -526,6 +634,46 @@ const submitDailyCashReport = async (req, res) => {
   }
 };
 
+const verifyDailyCashReport = async (req, res) => {
+  try {
+    const report = await DailyCashReport.findById(req.params.id);
+    if (!report) return res.status(404).json({ success: false, message: "Daily cash report not found" });
+    if (report.status !== "SUBMITTED") {
+      return res.status(409).json({ success: false, message: "Only submitted reports can be verified" });
+    }
+    if (!["APPROVED", "NOT_REQUIRED"].includes(report.openingBalanceStatus)) {
+      return res.status(409).json({ success: false, message: "Opening cash must be approved before report verification" });
+    }
+    if (getRequiredReportSectionKeys(report).some((key) =>
+      !report.sectionProgress.some((section) => section.key === key && section.status === "COMPLETE")
+    )) {
+      return res.status(400).json({ success: false, message: "All report sections must be complete before verification" });
+    }
+    if (report.closingDifference < 0 && !report.cashDifferenceReason?.trim()) {
+      return res.status(409).json({
+        success: false,
+        message: "A manager explanation is required for a cash shortage before verification",
+      });
+    }
+
+    report.status = "VERIFIED";
+    report.verifiedBy = req.user.userId;
+    report.verifiedAt = new Date();
+    report.sectionAudit.push({
+      sectionKey: "verification",
+      changedBy: req.user.userId,
+      changedAt: new Date(),
+      previousData: { status: "SUBMITTED" },
+      nextData: { status: "VERIFIED" },
+    });
+    await report.save();
+    return res.json({ success: true, message: "Daily report verified successfully", report });
+  } catch (error) {
+    console.error("Verify daily report error:", error);
+    return res.status(500).json({ success: false, message: "Failed to verify daily report" });
+  }
+};
+
 const sum = (items, callback) => {
   return (items || []).reduce(
     (total, item) => total + callback(item),
@@ -535,6 +683,346 @@ const sum = (items, callback) => {
 
 const isCash = (mode) => {
   return !mode || String(mode).toUpperCase() === "CASH";
+};
+
+const isDigital = (mode) =>
+  ["UPI", "CARD", "NET_BANKING", "OTHER"].includes(String(mode || "").toUpperCase());
+
+const getDailyTransactionCashEffect = (transaction) => {
+  if (
+    !transaction ||
+    transaction.approvalStatus === "REJECTED" ||
+    String(transaction.paymentMode || "").toUpperCase() !== "CASH"
+  ) return 0;
+  const amount = toNumber(transaction.amount);
+  if ([
+    "CASH_SALE",
+    "CREDIT_RECOVERY",
+    "ADVANCE_RECEIVED",
+    "CASH_RECEIVED_FROM_COMPANY",
+    "BANK_WITHDRAWAL",
+  ].includes(transaction.transactionType)) return amount;
+  if ([
+    "CASH_EXPENSE",
+    "CASH_DEPOSIT",
+    "CUSTOMER_REFUND",
+    "SUPPLIER_PAYMENT",
+    "PAINTER_CASHBACK_PAID",
+    "CASH_TRANSFER_TO_COMPANY",
+  ].includes(transaction.transactionType)) return -amount;
+  return 0;
+};
+
+const getTransactionReferenceKeys = (transaction) =>
+  [transaction.invoiceNumber, transaction.bankReferenceNumber]
+    .map((value) => String(value || "").trim().toLowerCase())
+    .filter(Boolean);
+
+const getDailyReportReferenceKeys = (report, sources) => {
+  const values = [
+    ...(sources.sales || []).map((item) => item.orderNumber),
+    ...(sources.receipts || []).flatMap((item) => [item.transactionId, item.invoice]),
+    ...(sources.expenses || []).flatMap((item) => [item.transactionId, item.invoice]),
+    ...(report.sourceRecords || []).map((item) => item.reference),
+    ...Object.values(report.sectionData || {}).flatMap((section) =>
+      (section?.manualRows || []).flatMap((item) => [
+        item.invoiceNo, item.billNo, item.receiptNo, item.referenceNo,
+      ])
+    ),
+    ...(report.transactions || []).flatMap((transaction) =>
+      [transaction.invoiceNumber, transaction.bankReferenceNumber]
+    ),
+  ];
+  return new Set(values.map((value) => String(value || "").trim().toLowerCase()).filter(Boolean));
+};
+
+const refreshDailyReportTotals = (report) => {
+  const calculatedTotals = calculateReportTotals(report.toObject());
+  Object.assign(report, calculatedTotals);
+  if (report.actualClosingCash != null) {
+    report.closingDifference = Number(
+      (report.actualClosingCash - toNumber(report.closingBalance)).toFixed(2)
+    );
+  }
+};
+
+const listDailyReportTransactions = async (req, res) => {
+  try {
+    const report = await DailyCashReport.findById(req.params.id).select("storeName transactions");
+    if (!report) return res.status(404).json({ success: false, message: "Daily cash report not found" });
+    return res.json({
+      success: true,
+      storeName: report.storeName,
+      transactions: report.transactions,
+    });
+  } catch (error) {
+    console.error("List daily report transactions error:", error);
+    return res.status(500).json({ success: false, message: "Failed to fetch daily transactions" });
+  }
+};
+
+const createDailyReportTransaction = async (req, res) => {
+  try {
+    const report = await DailyCashReport.findById(req.params.id);
+    if (!report) return res.status(404).json({ success: false, message: "Daily cash report not found" });
+    if (report.status === "APPROVED") {
+      return res.status(409).json({ success: false, message: "Approved reports are locked" });
+    }
+
+    const {
+      transactionDate,
+      transactionType,
+      counterpartyName,
+      invoiceNumber,
+      amount,
+      paymentMode,
+      bankReferenceNumber,
+      description,
+      supportingDocument,
+    } = req.body;
+    const parsedDate = new Date(transactionDate);
+    const parsedAmount = Number(amount);
+    const normalizedType = String(transactionType || "").toUpperCase();
+    const normalizedMode = String(paymentMode || "").toUpperCase();
+    if (
+      Number.isNaN(parsedDate.getTime()) ||
+      parsedDate.toDateString() !== new Date(report.reportDate).toDateString() ||
+      !dailyTransactionTypes.includes(normalizedType) ||
+      !Number.isFinite(parsedAmount) ||
+      parsedAmount <= 0 ||
+      !["CASH", "UPI", "CARD", "NET_BANKING", "CHEQUE", "OTHER", "CREDIT"].includes(normalizedMode)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Enter a valid transaction date, type, positive amount and payment mode for this report date",
+      });
+    }
+    if (normalizedType === "CASH_SALE" && normalizedMode !== "CASH") {
+      return res.status(400).json({ success: false, message: "Cash sales must use CASH payment mode" });
+    }
+    if (normalizedType === "ONLINE_SALE" && !isDigital(normalizedMode)) {
+      return res.status(400).json({ success: false, message: "Online sales must use a digital payment mode" });
+    }
+    if (normalizedType === "CREDIT_SALE" && normalizedMode !== "CREDIT") {
+      return res.status(400).json({ success: false, message: "Credit sales must use CREDIT payment mode" });
+    }
+    if (normalizedMode === "CREDIT" && normalizedType !== "CREDIT_SALE") {
+      return res.status(400).json({ success: false, message: "CREDIT mode is only valid for a credit sale" });
+    }
+    if (["CASH_SALE", "ONLINE_SALE", "CREDIT_SALE", "CREDIT_RECOVERY"].includes(normalizedType) && !String(invoiceNumber || "").trim()) {
+      return res.status(400).json({ success: false, message: "Invoice or receipt number is required for sales and recovery" });
+    }
+    if (!String(invoiceNumber || "").trim() && !String(bankReferenceNumber || "").trim()) {
+      return res.status(400).json({ success: false, message: "Invoice, voucher or bank reference number is required" });
+    }
+    if (["UPI", "CARD", "NET_BANKING", "OTHER", "CHEQUE"].includes(normalizedMode) && !String(bankReferenceNumber || "").trim()) {
+      return res.status(400).json({ success: false, message: "Bank / UPI reference number is required for digital payments" });
+    }
+    if (!String(description || "").trim()) {
+      return res.status(400).json({ success: false, message: "Transaction description is required" });
+    }
+
+    const sources = await getDailyCashReportSourceData(report.toObject());
+    const referenceKeys = getDailyReportReferenceKeys(report.toObject(), sources);
+    const transaction = {
+      transactionId: `TXN-${parsedDate.getTime()}-${new mongoose.Types.ObjectId().toString().slice(-8).toUpperCase()}`,
+      transactionDate: parsedDate,
+      transactionType: normalizedType,
+      counterpartyName: String(counterpartyName || "").trim(),
+      invoiceNumber: String(invoiceNumber || "").trim(),
+      amount: parsedAmount,
+      paymentMode: normalizedMode,
+      bankReferenceNumber: String(bankReferenceNumber || "").trim(),
+      description: String(description || "").trim(),
+      supportingDocument: {
+        fileName: supportingDocument?.fileName || "",
+        fileUrl: supportingDocument?.fileUrl || "",
+        publicId: supportingDocument?.publicId || "",
+      },
+      sourceType: "",
+      sourceId: null,
+      createdBy: req.user.userId,
+      approvalStatus: "PENDING",
+    };
+    const duplicateReferences = getTransactionReferenceKeys(transaction)
+      .filter((reference) => referenceKeys.has(reference));
+    if (duplicateReferences.length) {
+      return res.status(409).json({
+        success: false,
+        message: "This transaction reference already exists in ERP data or another report entry. Do not enter it again.",
+      });
+    }
+    const transactionDocument = report.transactions.create(transaction);
+    report.transactions.push(transactionDocument);
+    const progress = (report.sectionProgress || []).filter((item) => item.key !== "transactions");
+    progress.push({
+      key: "transactions",
+      status: "COMPLETE",
+      updatedBy: req.user.userId,
+      updatedAt: new Date(),
+    });
+    report.sectionProgress = progress;
+    if (["VERIFIED", "REJECTED"].includes(report.status)) report.status = "SUBMITTED";
+    refreshDailyReportTotals(report);
+    await report.save();
+    return res.status(201).json({
+      success: true,
+      message: "Transaction recorded successfully",
+      transaction: transactionDocument,
+      report,
+    });
+  } catch (error) {
+    console.error("Create daily report transaction error:", error);
+    return res.status(500).json({ success: false, message: "Failed to create daily transaction", error: error.message });
+  }
+};
+
+const updateDailyReportTransaction = async (req, res) => {
+  try {
+    const report = await DailyCashReport.findById(req.params.id);
+    if (!report) return res.status(404).json({ success: false, message: "Daily cash report not found" });
+    if (report.status === "APPROVED") return res.status(409).json({ success: false, message: "Approved reports are locked" });
+    const transaction = report.transactions.id(req.params.transactionId);
+    if (!transaction) return res.status(404).json({ success: false, message: "Transaction not found" });
+    if (transaction.approvalStatus === "APPROVED") {
+      return res.status(409).json({ success: false, message: "Approved transactions cannot be edited" });
+    }
+
+    const updatedDate = req.body.transactionDate === undefined
+      ? transaction.transactionDate
+      : new Date(req.body.transactionDate);
+    const updatedType = String(req.body.transactionType ?? transaction.transactionType).toUpperCase();
+    const updatedMode = String(req.body.paymentMode ?? transaction.paymentMode).toUpperCase();
+    const updatedAmount = Number(req.body.amount ?? transaction.amount);
+    if (
+      Number.isNaN(updatedDate.getTime()) ||
+      updatedDate.toDateString() !== new Date(report.reportDate).toDateString() ||
+      !dailyTransactionTypes.includes(updatedType) ||
+      !Number.isFinite(updatedAmount) ||
+      updatedAmount <= 0 ||
+      !["CASH", "UPI", "CARD", "NET_BANKING", "CHEQUE", "OTHER", "CREDIT"].includes(updatedMode)
+    ) {
+      return res.status(400).json({ success: false, message: "Enter valid transaction details for this report date" });
+    }
+    if (
+      (updatedType === "CASH_SALE" && updatedMode !== "CASH") ||
+      (updatedType === "ONLINE_SALE" && !isDigital(updatedMode)) ||
+      (updatedType === "CREDIT_SALE" && updatedMode !== "CREDIT") ||
+      (updatedMode === "CREDIT" && updatedType !== "CREDIT_SALE")
+    ) {
+      return res.status(400).json({ success: false, message: "Payment mode does not match the transaction type" });
+    }
+    const updatedInvoice = String(req.body.invoiceNumber ?? transaction.invoiceNumber ?? "").trim();
+    const updatedBankReference = String(req.body.bankReferenceNumber ?? transaction.bankReferenceNumber ?? "").trim();
+    if (!updatedInvoice && !updatedBankReference) {
+      return res.status(400).json({ success: false, message: "Invoice, voucher or bank reference number is required" });
+    }
+    if (["CASH_SALE", "ONLINE_SALE", "CREDIT_SALE", "CREDIT_RECOVERY"].includes(updatedType) && !updatedInvoice) {
+      return res.status(400).json({ success: false, message: "Invoice or receipt number is required for sales and recovery" });
+    }
+    if (["UPI", "CARD", "NET_BANKING", "OTHER", "CHEQUE"].includes(updatedMode) && !updatedBankReference) {
+      return res.status(400).json({ success: false, message: "Bank / UPI reference number is required for digital payments" });
+    }
+    const updatedDescription = String(req.body.description ?? transaction.description ?? "").trim();
+    if (!updatedDescription) {
+      return res.status(400).json({ success: false, message: "Transaction description is required" });
+    }
+    const sources = await getDailyCashReportSourceData(report.toObject());
+    const otherReportData = report.toObject();
+    otherReportData.transactions = (otherReportData.transactions || []).filter(
+      (item) => String(item._id) !== String(transaction._id)
+    );
+    const existingReferences = getDailyReportReferenceKeys(otherReportData, sources);
+    if (getTransactionReferenceKeys({
+      invoiceNumber: updatedInvoice,
+      bankReferenceNumber: updatedBankReference,
+    }).some((reference) => existingReferences.has(reference))) {
+      return res.status(409).json({ success: false, message: "This transaction reference is already recorded" });
+    }
+    if (req.body.counterpartyName !== undefined) transaction.counterpartyName = String(req.body.counterpartyName).trim();
+    transaction.invoiceNumber = updatedInvoice;
+    transaction.bankReferenceNumber = updatedBankReference;
+    transaction.description = updatedDescription;
+    if (req.body.supportingDocument !== undefined) {
+      transaction.supportingDocument = {
+        fileName: req.body.supportingDocument?.fileName || "",
+        fileUrl: req.body.supportingDocument?.fileUrl || "",
+        publicId: req.body.supportingDocument?.publicId || "",
+      };
+    }
+    transaction.transactionDate = updatedDate;
+    transaction.transactionType = updatedType;
+    transaction.paymentMode = updatedMode;
+    transaction.amount = updatedAmount;
+    transaction.approvalStatus = "PENDING";
+    transaction.approvedBy = null;
+    transaction.approvedAt = null;
+    transaction.rejectionReason = "";
+    refreshDailyReportTotals(report);
+    await report.save();
+    return res.json({ success: true, transaction, report });
+  } catch (error) {
+    console.error("Update daily report transaction error:", error);
+    return res.status(500).json({ success: false, message: "Failed to update daily transaction", error: error.message });
+  }
+};
+
+const deleteDailyReportTransaction = async (req, res) => {
+  try {
+    const report = await DailyCashReport.findById(req.params.id);
+    if (!report) return res.status(404).json({ success: false, message: "Daily cash report not found" });
+    if (report.status === "APPROVED") return res.status(409).json({ success: false, message: "Approved reports are locked" });
+    const transaction = report.transactions.id(req.params.transactionId);
+    if (!transaction) return res.status(404).json({ success: false, message: "Transaction not found" });
+    if (transaction.approvalStatus === "APPROVED") {
+      return res.status(409).json({ success: false, message: "Approved transactions cannot be deleted" });
+    }
+    transaction.deleteOne();
+    if (!report.transactions.length) {
+      report.sectionProgress = [
+        ...(report.sectionProgress || []).filter((item) => item.key !== "transactions"),
+        {
+          key: "transactions",
+          status: "PENDING",
+          updatedBy: req.user.userId,
+          updatedAt: new Date(),
+        },
+      ];
+    }
+    refreshDailyReportTotals(report);
+    await report.save();
+    return res.json({ success: true, message: "Transaction deleted", report });
+  } catch (error) {
+    console.error("Delete daily report transaction error:", error);
+    return res.status(500).json({ success: false, message: "Failed to delete daily transaction" });
+  }
+};
+
+const reviewDailyReportTransaction = async (req, res) => {
+  try {
+    const report = await DailyCashReport.findById(req.params.id);
+    if (!report) return res.status(404).json({ success: false, message: "Daily cash report not found" });
+    if (report.status === "APPROVED") return res.status(409).json({ success: false, message: "Approved reports are locked" });
+    const transaction = report.transactions.id(req.params.transactionId);
+    if (!transaction) return res.status(404).json({ success: false, message: "Transaction not found" });
+    const approvalStatus = String(req.body.approvalStatus || "").toUpperCase();
+    if (!["APPROVED", "REJECTED"].includes(approvalStatus)) {
+      return res.status(400).json({ success: false, message: "Select APPROVED or REJECTED" });
+    }
+    if (approvalStatus === "REJECTED" && !String(req.body.rejectionReason || "").trim()) {
+      return res.status(400).json({ success: false, message: "A rejection reason is required" });
+    }
+    transaction.approvalStatus = approvalStatus;
+    transaction.approvedBy = approvalStatus === "APPROVED" ? req.user.userId : null;
+    transaction.approvedAt = approvalStatus === "APPROVED" ? new Date() : null;
+    transaction.rejectionReason = approvalStatus === "REJECTED" ? String(req.body.rejectionReason).trim() : "";
+    refreshDailyReportTotals(report);
+    await report.save();
+    return res.json({ success: true, transaction, report });
+  } catch (error) {
+    console.error("Review daily report transaction error:", error);
+    return res.status(500).json({ success: false, message: "Failed to review daily transaction" });
+  }
 };
 
 const getDigitalTotal = (collections = {}) => {
@@ -575,6 +1063,15 @@ const calculateReportTotals = (data) => {
   const linkedReceipts =
     data.sectionData?.payments?.sourceSnapshot?.receipts || [];
   const receipts = [...(data.receipts || []), ...linkedReceipts];
+  const salesRows = data.sectionData?.sales?.manualRows || [];
+  const tracksManualSalesByMode = salesRows.some((item) => item.paymentMode);
+  const cashSalesForClosing = tracksManualSalesByMode
+    ? sum(salesRows.filter((item) => isCash(item.paymentMode)), (item) => toNumber(item.amount))
+    : 0;
+  const transactionCashFlow = sum(
+    data.transactions || [],
+    (item) => getDailyTransactionCashEffect(item)
+  );
 
   // RECEIPTS
 
@@ -587,7 +1084,7 @@ const calculateReportTotals = (data) => {
 
   const totalDigitalReceipts = receipts.length
     ? sum(
-      receipts.filter((item) => !isCash(item.paymentMode)),
+      receipts.filter((item) => isDigital(item.paymentMode)),
       (item) => toNumber(item.amount)
     )
     : getDigitalTotal(collections);
@@ -612,8 +1109,10 @@ const calculateReportTotals = (data) => {
     (item) => toNumber(item.amount)
   );
 
-  const totalDigitalExpenses =
-    totalExpenses - totalCashExpenses;
+  const totalDigitalExpenses = sum(
+    expenses.filter((item) => isDigital(item.paymentMode)),
+    (item) => toNumber(item.amount)
+  );
 
   // ADVANCE SALARY
 
@@ -629,15 +1128,20 @@ const calculateReportTotals = (data) => {
     (item) => toNumber(item.amount)
   );
 
-  const totalDigitalAdvanceSalary =
-    totalAdvanceSalary - totalCashAdvanceSalary;
+  const totalDigitalAdvanceSalary = sum(
+    advanceSalary.filter((item) => isDigital(item.paymentMode)),
+    (item) => toNumber(item.amount)
+  );
 
-  const salesRows = data.sectionData?.sales?.manualRows || [];
   const linkedSales =
     data.sectionData?.sales?.sourceSnapshot?.sales || [];
   const netSales = Math.max(
     0,
     sum(salesRows, (item) => toNumber(item.amount)) +
+      sum((data.transactions || []).filter((item) =>
+        ["CASH_SALE", "ONLINE_SALE", "CREDIT_SALE"].includes(item.transactionType) &&
+        item.approvalStatus !== "REJECTED"
+      ), (item) => toNumber(item.amount)) +
       sum(linkedSales, (item) => toNumber(item.amount)) -
       sum(data.salesReturns || [], (item) => toNumber(item.amount))
   );
@@ -689,7 +1193,7 @@ const calculateReportTotals = (data) => {
         paymentStatus === "CASH_PAID" ||
         paymentStatus === "PARTIAL"
       ) {
-        return !isCash(item.paymentMode)
+        return isDigital(item.paymentMode)
           ? getPurchasePaidAmount(item)
           : 0;
       }
@@ -740,8 +1244,10 @@ const calculateReportTotals = (data) => {
     (item) => toNumber(item.amount)
   );
 
-  const totalDigitalSalesReturn =
-    totalSalesReturn - totalCashSalesReturn;
+  const totalDigitalSalesReturn = sum(
+    salesReturns.filter((item) => isDigital(item.refundMode)),
+    (item) => toNumber(item.amount)
+  );
 
   // EXPECTED CASH CLOSING
 
@@ -751,7 +1257,14 @@ const calculateReportTotals = (data) => {
 
   const closingBalance =
     openingCashBalance +
-    totalCashReceipts +
+    (receipts.length
+      ? sum(receipts.filter((item) =>
+        isCash(item.paymentMode) &&
+        !(tracksManualSalesByMode && item.classification === "TODAYS_SALE")
+      ), (item) => toNumber(item.amount))
+      : toNumber(collections.cash)) +
+    cashSalesForClosing +
+    transactionCashFlow +
     totalCashTransfersIn -
     totalCashExpenses -
     totalCashAdvanceSalary -
@@ -817,11 +1330,18 @@ const getPreviousSubmittedClosing = async ({
   reportTime,
   branch,
   storeName,
+  storeId,
 }) => {
   const previousReport = await DailyCashReport.findOne({
-    branch,
-    storeName,
-    status: { $in: ["SUBMITTED", "APPROVED"] },
+    ...(storeId
+      ? {
+        $or: [
+          { storeId },
+          { storeId: null, branch, storeName },
+        ],
+      }
+      : { branch, storeName }),
+    status: "APPROVED",
     $and: [
       {
         $or: [
@@ -943,6 +1463,7 @@ const getDailyCashReportOptions = async (req, res) => {
       const previousReport = await getPreviousSubmittedClosing({
         branch,
         storeName,
+        storeId: stores.find((store) => store.storeName === storeName)?._id,
         reportDate: new Date(reportDate),
         reportTime,
       });
@@ -1123,6 +1644,7 @@ const createDailyCashReport = async (req, res) => {
       cashierEmployeeId,
       cashierName,
       openingCashBalance,
+      openingBalanceReason,
     } = req.body;
 
     if (
@@ -1182,12 +1704,24 @@ const createDailyCashReport = async (req, res) => {
       reportTime,
       branch,
       storeName,
+      storeId: selection.store._id,
     });
 
     if (previousReport) {
-      finalOpeningCash = getCarryForwardClosingAmount(previousReport);
-      finalOpeningBalanceSource = "PREVIOUS_CLOSING";
-      openingBalanceStatus = "NOT_REQUIRED";
+      const verifiedClosing = getCarryForwardClosingAmount(previousReport);
+      if (parsedOpeningCash === verifiedClosing) {
+        finalOpeningCash = verifiedClosing;
+        finalOpeningBalanceSource = "PREVIOUS_CLOSING";
+        openingBalanceStatus = "NOT_REQUIRED";
+      } else {
+        if (typeof openingBalanceReason !== "string" || !openingBalanceReason.trim()) {
+          return res.status(400).json({
+            success: false,
+            message: "A reason is required when opening cash differs from the previous verified closing",
+          });
+        }
+        openingBalanceStatus = "PENDING";
+      }
     }
 
     const reportData = {
@@ -1209,6 +1743,8 @@ const createDailyCashReport = async (req, res) => {
       openingCashBalance: finalOpeningCash,
       openingBalanceSource: finalOpeningBalanceSource,
       openingBalanceStatus,
+      openingBalanceReason: openingBalanceReason?.trim() || "",
+      operationsVersion: 2,
     };
 
     const calculatedTotals = calculateReportTotals(reportData);
@@ -1333,7 +1869,9 @@ const getDailyCashReportById = async (req, res) => {
       .populate("storeId", "storeName storeCode")
       .populate("storeManagerEmployeeId", "name employeeId")
       .populate("assistantManagerEmployeeId", "name employeeId")
-      .populate("cashierEmployeeId", "name employeeId");
+      .populate("cashierEmployeeId", "name employeeId")
+      .populate("transactions.createdBy", "name userId")
+      .populate("transactions.approvedBy", "name userId");
 
     if (!report) {
       return res.status(404).json({
@@ -1370,6 +1908,12 @@ const updateDailyCashReport = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "Daily cash report not found",
+      });
+    }
+    if (existingReport.status === "APPROVED") {
+      return res.status(409).json({
+        success: false,
+        message: "Approved reports are locked and cannot be changed",
       });
     }
 
@@ -1429,6 +1973,8 @@ const updateDailyCashReport = async (req, res) => {
       "status",
       "openingBalanceStatus",
       "openingBalanceSource",
+      "openingBalanceReason",
+      "openingCashBalance",
       "openingBalanceApprovedBy",
       "openingBalanceApprovedAt",
       "openingBalanceRejectedBy",
@@ -1445,12 +1991,14 @@ const updateDailyCashReport = async (req, res) => {
       "sourceRecords",
       "submittedBy",
       "submittedAt",
+      "verifiedBy",
+      "verifiedAt",
     ];
 
     protectedFields.forEach((field) => {
       delete updateData[field];
     });
-    if (["APPROVED", "REJECTED"].includes(existingReport.status)) {
+    if (["VERIFIED", "REJECTED"].includes(existingReport.status)) {
       updateData.status = "SUBMITTED";
     }
 
@@ -1517,7 +2065,7 @@ const deleteDailyCashReport = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const report = await DailyCashReport.findByIdAndDelete(id);
+    const report = await DailyCashReport.findById(id);
 
     if (!report) {
       return res.status(404).json({
@@ -1525,6 +2073,13 @@ const deleteDailyCashReport = async (req, res) => {
         message: "Daily cash report not found",
       });
     }
+    if (report.status === "APPROVED") {
+      return res.status(409).json({
+        success: false,
+        message: "Approved reports are locked and cannot be deleted",
+      });
+    }
+    await report.deleteOne();
 
     return res.status(200).json({
       success: true,
@@ -1556,11 +2111,21 @@ const approveOpeningBalance = async (req, res) => {
         message: "Daily cash report not found",
       });
     }
+    if (report.status === "APPROVED") {
+      return res.status(409).json({ success: false, message: "Approved reports are locked" });
+    }
 
     if (report.openingBalanceSource !== "MANUAL") {
       return res.status(400).json({
         success: false,
         message: "Only manual opening cash requires approval",
+      });
+    }
+
+    if (!report.openingBalanceReason?.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Opening cash difference reason is required before approval",
       });
     }
 
@@ -1629,6 +2194,9 @@ const rejectOpeningBalance = async (req, res) => {
         message: "Daily cash report not found",
       });
     }
+    if (report.status === "APPROVED") {
+      return res.status(409).json({ success: false, message: "Approved reports are locked" });
+    }
 
     if (report.openingBalanceSource !== "MANUAL") {
       return res.status(400).json({
@@ -1674,7 +2242,7 @@ const rejectOpeningBalance = async (req, res) => {
 const resubmitOpeningBalance = async (req, res) => {
   try {
     const { id } = req.params;
-    const { openingCashBalance } = req.body;
+    const { openingCashBalance, openingBalanceReason } = req.body;
 
     if (
       openingCashBalance === undefined ||
@@ -1686,6 +2254,12 @@ const resubmitOpeningBalance = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Please provide a valid opening cash balance",
+      });
+    }
+    if (typeof openingBalanceReason !== "string" || !openingBalanceReason.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "A reason is required when resubmitting opening cash",
       });
     }
 
@@ -1720,6 +2294,7 @@ const resubmitOpeningBalance = async (req, res) => {
     }
 
     report.openingCashBalance = Number(openingCashBalance);
+    report.openingBalanceReason = openingBalanceReason.trim();
     report.openingBalanceStatus = "PENDING";
 
     // Clear previous rejection details
@@ -1785,17 +2360,23 @@ const approveDailyCashReport = async (req, res) => {
       });
     }
 
-    if (report.status !== "SUBMITTED") {
+    if (report.status !== "VERIFIED") {
       return res.status(400).json({
         success: false,
-        message: "Only submitted reports can be approved",
+        message: "Only verified reports can be approved",
       });
     }
     if (
       report.sectionProgress?.length &&
-      reportSectionKeys.some((key) => !report.sectionProgress.some((section) => section.key === key && section.status === "COMPLETE"))
+      getRequiredReportSectionKeys(report).some((key) => !report.sectionProgress.some((section) => section.key === key && section.status === "COMPLETE"))
     ) {
       return res.status(400).json({ success: false, message: "All report sections must be complete before approval" });
+    }
+    if ((report.transactions || []).some((transaction) => transaction.approvalStatus === "PENDING")) {
+      return res.status(409).json({
+        success: false,
+        message: "All daily transactions must be approved or rejected before report approval",
+      });
     }
 
     report.status = "APPROVED";
@@ -1805,7 +2386,7 @@ const approveDailyCashReport = async (req, res) => {
       sectionKey: "approval",
       changedBy: req.user.userId,
       changedAt: new Date(),
-      previousData: { status: "SUBMITTED" },
+      previousData: { status: "VERIFIED" },
       nextData: { status: "APPROVED" },
     });
 
@@ -1851,13 +2432,14 @@ const rejectDailyCashReport = async (req, res) => {
       });
     }
 
-    if (report.status !== "SUBMITTED") {
+    if (!["SUBMITTED", "VERIFIED"].includes(report.status)) {
       return res.status(400).json({
         success: false,
-        message: "Only submitted reports can be rejected",
+        message: "Only submitted or verified reports can be rejected",
       });
     }
 
+    const previousStatus = report.status;
     report.status = "REJECTED";
     report.rejectedBy = req.user.userId;
     report.rejectedAt = new Date();
@@ -1866,7 +2448,7 @@ const rejectDailyCashReport = async (req, res) => {
       sectionKey: "approval",
       changedBy: req.user.userId,
       changedAt: new Date(),
-      previousData: { status: "SUBMITTED" },
+      previousData: { status: previousStatus },
       nextData: { status: "REJECTED", rejectionReason: rejectionReason.trim() },
     });
 
@@ -1898,9 +2480,17 @@ module.exports = {
   updateDailyCashReport,
   deleteDailyCashReport,
   approveDailyCashReport,
+  verifyDailyCashReport,
   rejectDailyCashReport,
+  listDailyReportTransactions,
+  createDailyReportTransaction,
+  updateDailyReportTransaction,
+  deleteDailyReportTransaction,
+  reviewDailyReportTransaction,
+  getDailyTransactionCashEffect,
   calculateReportTotals,
   getCarryForwardClosingAmount,
+  getPreviousSubmittedClosing,
   buildStoreReportOptions,
   approveOpeningBalance,
   rejectOpeningBalance,

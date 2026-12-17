@@ -13,6 +13,7 @@ const uploadDailyCashReportFile = async (req, res) => {
       "expense-bill",
       "purchase-bill",
       "supporting-document",
+      "transaction-document",
       "opening-photo",
       "closing-photo",
     ];

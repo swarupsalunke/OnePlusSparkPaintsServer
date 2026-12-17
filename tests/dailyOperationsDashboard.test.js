@@ -57,12 +57,63 @@ test("dashboard metrics use manual report entries and ignore ERP source snapshot
   assert.equal(metrics.totalCollections, 150);
   assert.equal(metrics.creditRecovery, 100);
   assert.equal(metrics.expenses, 20);
-  assert.equal(metrics.expectedClosingCash, 1030);
-  assert.equal(metrics.cashDifference, -10);
+  assert.equal(metrics.expectedClosingCash, 1130);
+  assert.equal(metrics.cashDifference, -110);
   assert.equal(metrics.stockInwardValue, 80);
   assert.equal(metrics.stockOutwardValue, 30);
   assert.equal(metrics.closingStockValue, 200);
   assert.equal(metrics.attendance.present, 1);
+});
+
+test("manual cash sales and today's-sale receipts are counted once in dashboard cash", () => {
+  const metrics = getManualReportMetrics({
+    openingCashBalance: 100,
+    sectionData: {
+      sales: { manualRows: [{ amount: 50, paymentMode: "CASH" }] },
+      payments: {
+        manualRows: [
+          { amount: 50, paymentMode: "CASH", classification: "TODAYS_SALE" },
+          { amount: 20, paymentMode: "CASH", classification: "OLD_RECOVERY" },
+        ],
+      },
+      expenses: { manualRows: [], noActivity: true },
+      attendance: { manualRows: [], noActivity: true },
+      purchases: { manualRows: [], noActivity: true },
+      returns: { manualRows: [], noActivity: true },
+    },
+  });
+
+  assert.equal(metrics.expectedClosingCash, 170);
+});
+
+test("transaction sales appear once in dashboard cash and credit sales stay out of collections", () => {
+  const metrics = getManualReportMetrics({
+    openingCashBalance: 100,
+    transactions: [
+      { transactionType: "CASH_SALE", paymentMode: "CASH", amount: 50, approvalStatus: "PENDING" },
+      { transactionType: "ONLINE_SALE", paymentMode: "UPI", amount: 30, approvalStatus: "APPROVED" },
+      { transactionType: "CREDIT_SALE", paymentMode: "CREDIT", amount: 40, approvalStatus: "APPROVED" },
+      { transactionType: "CREDIT_RECOVERY", paymentMode: "CASH", amount: 20, approvalStatus: "PENDING" },
+      { transactionType: "CASH_EXPENSE", paymentMode: "CASH", amount: 10, approvalStatus: "PENDING" },
+    ],
+    sectionData: {
+      sales: { manualRows: [] },
+      payments: { manualRows: [], noActivity: true },
+      expenses: { manualRows: [], noActivity: true },
+      attendance: { manualRows: [], noActivity: true },
+      purchases: { manualRows: [], noActivity: true },
+      returns: { manualRows: [], noActivity: true },
+    },
+  });
+
+  assert.equal(metrics.totalSales, 120);
+  assert.equal(metrics.cashSales, 50);
+  assert.equal(metrics.onlineSales, 30);
+  assert.equal(metrics.creditSales, 40);
+  assert.equal(metrics.cashCollections, 70);
+  assert.equal(metrics.onlineCollections, 30);
+  assert.equal(metrics.totalCollections, 100);
+  assert.equal(metrics.expectedClosingCash, 160);
 });
 
 test("dashboard leaves missing manual values blank instead of using linked totals", () => {
@@ -85,11 +136,30 @@ test("dashboard leaves missing manual values blank instead of using linked total
 
   assert.equal(metrics.totalSales, null);
   assert.equal(metrics.totalCollections, null);
+  assert.equal(metrics.chequeCollections, null);
   assert.equal(metrics.expenses, null);
   assert.equal(metrics.expectedClosingCash, null);
   assert.equal(metrics.actualClosingCash, null);
   assert.equal(metrics.closingStockValue, null);
   assert.equal(sumKnown([{ sales: null }, { sales: 0 }, { sales: 15 }], "sales"), 15);
+});
+
+test("dashboard separates cheque collections from online collections", () => {
+  const metrics = getManualReportMetrics({
+    sectionData: {
+      payments: {
+        manualRows: [
+          { amount: 80, paymentMode: "CHEQUE", classification: "OLD_RECOVERY" },
+          { amount: 20, paymentMode: "UPI", classification: "OLD_RECOVERY" },
+        ],
+      },
+    },
+  });
+
+  assert.equal(metrics.onlineCollections, 20);
+  assert.equal(metrics.chequeCollections, 80);
+  assert.equal(metrics.totalCollections, 100);
+  assert.equal(metrics.creditRecovery, 100);
 });
 
 test("dashboard ignores legacy calculated sales and does not double-subtract credit returns", () => {

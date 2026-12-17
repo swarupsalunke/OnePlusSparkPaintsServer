@@ -27,7 +27,17 @@ const getRowsAndAvailability = (section, fallbackRows = []) => {
 const getManualReportMetrics = (report) => {
   const sectionData = report.sectionData || {};
   const salesSection = sectionData.sales || null;
-  const manualSalesRows = rows(salesSection?.manualRows);
+  const sectionManualSalesRows = rows(salesSection?.manualRows);
+  const transactionRows = rows(report.transactions)
+    .filter((item) => item.approvalStatus !== "REJECTED");
+  const transactionSalesRows = transactionRows
+    .filter((item) => ["CASH_SALE", "ONLINE_SALE", "CREDIT_SALE"].includes(normalized(item.transactionType)))
+    .map((item) => ({
+      amount: item.amount,
+      paymentMode: item.transactionType === "CREDIT_SALE" ? "CREDIT" : item.paymentMode,
+      isCredit: item.transactionType === "CREDIT_SALE",
+    }));
+  const manualSalesRows = [...sectionManualSalesRows, ...transactionSalesRows];
   const legacyCreditBills = !Array.isArray(salesSection?.manualRows) && !manualSalesRows.length
     ? rows(report.creditBills)
     : [];
@@ -66,15 +76,28 @@ const getManualReportMetrics = (report) => {
   const paymentSection = sectionData.payments || null;
   const paymentData = getRowsAndAvailability(paymentSection, report.receipts);
   const receipts = paymentData.entries;
-  const cashCollections = paymentData.available
-    ? sum(receipts.filter((item) => isCash(item.paymentMode)))
+  const transactionReceipts = transactionRows.filter((item) => [
+    "CASH_SALE", "ONLINE_SALE", "CREDIT_RECOVERY", "ADVANCE_RECEIVED",
+    "CASH_RECEIVED_FROM_COMPANY", "BANK_WITHDRAWAL",
+  ].includes(normalized(item.transactionType)));
+  const cashCollections = paymentData.available || transactionReceipts.length
+    ? sum(receipts.filter((item) => isCash(item.paymentMode))) +
+      sum(transactionReceipts.filter((item) => isCash(item.paymentMode)))
     : null;
-  const onlineCollections = paymentData.available
-    ? sum(receipts.filter((item) => isOnline(item.paymentMode)))
+  const onlineCollections = paymentData.available || transactionReceipts.length
+    ? sum(receipts.filter((item) => isOnline(item.paymentMode))) +
+      sum(transactionReceipts.filter((item) => isOnline(item.paymentMode)))
     : null;
-  const totalCollections = paymentData.available ? sum(receipts) : null;
-  const creditRecovery = paymentData.available
-    ? sum(receipts.filter((item) => normalized(item.classification) === "OLD_RECOVERY"))
+  const chequeCollections = paymentData.available || transactionReceipts.length
+    ? sum(receipts.filter((item) => normalized(item.paymentMode) === "CHEQUE")) +
+      sum(transactionReceipts.filter((item) => normalized(item.paymentMode) === "CHEQUE"))
+    : null;
+  const totalCollections = paymentData.available || transactionReceipts.length
+    ? sum(receipts) + sum(transactionReceipts)
+    : null;
+  const creditRecovery = paymentData.available || transactionReceipts.length
+    ? sum(receipts.filter((item) => normalized(item.classification) === "OLD_RECOVERY")) +
+      sum(transactionRows.filter((item) => normalized(item.transactionType) === "CREDIT_RECOVERY"))
     : null;
 
   const expenseSection = sectionData.expenses || null;
@@ -145,15 +168,38 @@ const getManualReportMetrics = (report) => {
     : isCash(report.officeTransfer?.transferMode)
     ? asNumber(report.officeTransfer?.transferAmount) ?? 0
     : 0;
+  const hasManualSalesPaymentModes = manualSalesRows.some((item) => item.paymentMode);
+  const cashSalesForClosing = sectionManualSalesRows.some((item) => item.paymentMode)
+    ? sum(sectionManualSalesRows.filter((item) => isCash(item.paymentMode)))
+    : 0;
+  const cashCollectionsForClosing = paymentData.available
+    ? sum(receipts.filter((item) =>
+      isCash(item.paymentMode) &&
+      !(hasManualSalesPaymentModes && normalized(item.classification) === "TODAYS_SALE")
+    ))
+    : null;
+  const transactionCashFlow = transactionRows.reduce((total, item) => {
+    if (normalized(item.paymentMode) !== "CASH") return total;
+    const type = normalized(item.transactionType);
+    if (["CASH_SALE", "CREDIT_RECOVERY", "ADVANCE_RECEIVED", "CASH_RECEIVED_FROM_COMPANY", "BANK_WITHDRAWAL"].includes(type)) {
+      return total + amountOf(item);
+    }
+    if (["CASH_EXPENSE", "CASH_DEPOSIT", "CUSTOMER_REFUND", "SUPPLIER_PAYMENT", "PAINTER_CASHBACK_PAID", "CASH_TRANSFER_TO_COMPANY"].includes(type)) {
+      return total - amountOf(item);
+    }
+    return total;
+  }, 0);
   const expectedClosingCash = expectedCashInputsAvailable
     ? asNumber(report.openingCashBalance) +
-      cashCollections +
+      cashCollectionsForClosing +
+      cashSalesForClosing +
       sum(rows(report.cashTransfersIn)) -
       sum(expenseData.entries.filter((item) => isCash(item.paymentMode))) -
       cashAdvanceSalary -
       cashPurchasePayments -
       cashTransferOutAmount -
-      cashReturns
+      cashReturns +
+      transactionCashFlow
     : null;
   const actualClosingCash = asNumber(report.actualClosingCash);
   const cashDifference = actualClosingCash != null && expectedClosingCash != null
@@ -167,6 +213,7 @@ const getManualReportMetrics = (report) => {
     creditSales,
     cashCollections,
     onlineCollections,
+    chequeCollections,
     totalCollections,
     creditRecovery,
     expenses,

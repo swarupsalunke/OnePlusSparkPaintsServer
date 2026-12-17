@@ -113,6 +113,7 @@ const aggregateSummary = (reportRows) => ({
   creditSales: sumKnown(reportRows, "creditSales"),
   cashCollections: sumKnown(reportRows, "cashCollections"),
   onlineCollections: sumKnown(reportRows, "onlineCollections"),
+  chequeCollections: sumKnown(reportRows, "chequeCollections"),
   totalCollections: sumKnown(reportRows, "totalCollections"),
   creditRecovery: sumKnown(reportRows, "creditRecovery"),
   expenses: sumKnown(reportRows, "expenses"),
@@ -251,7 +252,7 @@ const getCentralizedOperationsDashboard = async (req, res) => {
       ].join(" ");
       const [submittedReports, separateReports] = await Promise.all([
         DailyCashReport.find({
-          status: { $in: ["SUBMITTED", "APPROVED"] },
+          status: { $in: ["SUBMITTED", "VERIFIED", "APPROVED"] },
           reportDate: { $gte: comparisonStart, $lte: comparisonEnd },
           $or: linkedStoreFilter,
         }).select(projection).lean(),

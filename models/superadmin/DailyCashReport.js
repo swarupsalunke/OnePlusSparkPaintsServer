@@ -1,7 +1,56 @@
 
 const mongoose = require("mongoose");
 
-const paymentModes = ["CASH", "UPI", "CARD", "NET_BANKING", "OTHER"];
+const paymentModes = ["CASH", "UPI", "CARD", "NET_BANKING", "CHEQUE", "OTHER"];
+const dailyTransactionTypes = [
+  "CASH_SALE",
+  "ONLINE_SALE",
+  "CREDIT_SALE",
+  "CREDIT_RECOVERY",
+  "ADVANCE_RECEIVED",
+  "CASH_RECEIVED_FROM_COMPANY",
+  "BANK_WITHDRAWAL",
+  "CASH_EXPENSE",
+  "CASH_DEPOSIT",
+  "CUSTOMER_REFUND",
+  "SUPPLIER_PAYMENT",
+  "PAINTER_CASHBACK_PAID",
+  "CASH_TRANSFER_TO_COMPANY",
+];
+const dailyTransactionSchema = new mongoose.Schema(
+  {
+    transactionId: { type: String, required: true, trim: true },
+    transactionDate: { type: Date, required: true },
+    transactionType: { type: String, required: true, enum: dailyTransactionTypes },
+    counterpartyName: { type: String, trim: true, default: "" },
+    invoiceNumber: { type: String, trim: true, default: "" },
+    amount: { type: Number, required: true, min: 0 },
+    paymentMode: {
+      type: String,
+      enum: [...paymentModes, "CREDIT"],
+      required: true,
+    },
+    bankReferenceNumber: { type: String, trim: true, default: "" },
+    description: { type: String, trim: true, default: "" },
+    supportingDocument: {
+      fileName: { type: String, trim: true, default: "" },
+      fileUrl: { type: String, trim: true, default: "" },
+      publicId: { type: String, trim: true, default: "" },
+    },
+    sourceType: { type: String, trim: true, default: "" },
+    sourceId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    approvalStatus: {
+      type: String,
+      enum: ["PENDING", "APPROVED", "REJECTED"],
+      default: "PENDING",
+    },
+    approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    approvedAt: { type: Date, default: null },
+    rejectionReason: { type: String, trim: true, default: "" },
+  },
+  { timestamps: true }
+);
 const reportSectionSchema = new mongoose.Schema(
   {
     key: { type: String, required: true },
@@ -60,9 +109,12 @@ const dailyCashReportSchema = new mongoose.Schema(
     actualClosingTime: { type: String, trim: true, default: "" },
     actualClosingCash: { type: Number, min: 0, default: null },
     closingDifference: { type: Number, default: null },
+    cashDifferenceReason: { type: String, trim: true, default: "" },
     netSales: { type: Number, min: 0, default: 0 },
     tallyClosingStockAmount: { type: Number, min: 0, default: null },
     tallyValuationDate: { type: Date, default: null },
+    operationsVersion: { type: Number, default: 1 },
+    transactions: { type: [dailyTransactionSchema], default: [] },
     sectionData: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },
     sectionProgress: { type: [reportSectionSchema], default: [] },
     sectionAudit: [
@@ -97,7 +149,7 @@ const dailyCashReportSchema = new mongoose.Schema(
 
     status: {
       type: String,
-      enum: ["DRAFT", "SUBMITTED", "APPROVED", "REJECTED"],
+      enum: ["DRAFT", "SUBMITTED", "VERIFIED", "APPROVED", "REJECTED"],
       default: "DRAFT",
     },
     submittedBy: {
@@ -106,6 +158,12 @@ const dailyCashReportSchema = new mongoose.Schema(
       default: null,
     },
     submittedAt: { type: Date, default: null },
+    verifiedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    verifiedAt: { type: Date, default: null },
 
     // APPROVAL DETAILS
     approvedBy: {
@@ -147,6 +205,11 @@ const dailyCashReportSchema = new mongoose.Schema(
       type: String,
       enum: ["MANUAL", "PREVIOUS_CLOSING"],
       default: "MANUAL",
+    },
+    openingBalanceReason: {
+      type: String,
+      trim: true,
+      default: "",
     },
 
 

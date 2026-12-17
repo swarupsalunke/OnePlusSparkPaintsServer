@@ -19,7 +19,16 @@ const {
   updateDailyCashReport,
   deleteDailyCashReport,
   approveDailyCashReport,
+  verifyDailyCashReport,
   rejectDailyCashReport,
+  approveOpeningBalance,
+  rejectOpeningBalance,
+  resubmitOpeningBalance,
+  listDailyReportTransactions,
+  createDailyReportTransaction,
+  updateDailyReportTransaction,
+  deleteDailyReportTransaction,
+  reviewDailyReportTransaction,
   getDailyCashReportSources,
   saveDailyCashReportSection,
   submitDailyCashReport,
@@ -92,6 +101,45 @@ router.get(
   getDailyCashReportSources
 );
 
+router.get(
+  "/:id/transactions",
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "ACCOUNTANT", "STORE_MANAGER", "STORE_OWNER"),
+  requireAssignedReportStore,
+  listDailyReportTransactions
+);
+
+router.post(
+  "/:id/transactions",
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "STORE_MANAGER", "STORE_OWNER"),
+  requireAssignedReportStore,
+  requireDailyReportPermission("daily-report:create"),
+  createDailyReportTransaction
+);
+
+router.put(
+  "/:id/transactions/:transactionId",
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "STORE_MANAGER", "STORE_OWNER"),
+  requireAssignedReportStore,
+  requireDailyReportPermission("daily-report:create"),
+  updateDailyReportTransaction
+);
+
+router.delete(
+  "/:id/transactions/:transactionId",
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "STORE_MANAGER", "STORE_OWNER"),
+  requireAssignedReportStore,
+  requireDailyReportPermission("daily-report:create"),
+  deleteDailyReportTransaction
+);
+
+router.post(
+  "/:id/transactions/:transactionId/review",
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "STORE_OWNER"),
+  requireAssignedReportStore,
+  requireDailyReportPermission("daily-report:approve"),
+  reviewDailyReportTransaction
+);
+
 router.put(
   "/:id/sections/:sectionKey",
   roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "STORE_MANAGER", "STORE_OWNER"),
@@ -108,13 +156,46 @@ router.post(
   submitDailyCashReport
 );
 
+router.post(
+  "/:id/verify",
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "STORE_OWNER"),
+  requireAssignedReportStore,
+  requireDailyReportPermission("daily-report:approve"),
+  verifyDailyCashReport
+);
+
+router.post(
+  "/:id/opening-balance/approve",
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "STORE_OWNER"),
+  requireAssignedReportStore,
+  requireDailyReportPermission("daily-report:approve"),
+  approveOpeningBalance
+);
+
+router.post(
+  "/:id/opening-balance/reject",
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "STORE_OWNER"),
+  requireAssignedReportStore,
+  requireDailyReportPermission("daily-report:approve"),
+  rejectOpeningBalance
+);
+
+router.post(
+  "/:id/opening-balance/resubmit",
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "STORE_MANAGER", "STORE_OWNER"),
+  requireAssignedReportStore,
+  requireDailyReportPermission("daily-report:create"),
+  resubmitOpeningBalance
+);
+
 // ==========================================
 // GET SINGLE
 // ==========================================
 
 router.post(
   "/upload",
-  roleMiddleware("SUPER_ADMIN", "DIRECTOR"),
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER", "STORE_MANAGER", "STORE_OWNER"),
+  requireDailyReportPermission("daily-report:create"),
   dailyCashReportUpload.single("file"),
   uploadDailyCashReportFile
 );

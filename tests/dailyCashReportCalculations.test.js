@@ -4,7 +4,10 @@ const {
   buildStoreReportOptions,
   calculateReportTotals,
   getCarryForwardClosingAmount,
+  getPreviousSubmittedClosing,
+  getDailyTransactionCashEffect,
 } = require("../controllers/superadmin/dailyCashReportController");
+const DailyCashReport = require("../models/superadmin/DailyCashReport");
 
 test("daily report branch options come from created store names", () => {
   const options = buildStoreReportOptions([
@@ -72,6 +75,67 @@ test("cash refunds and partial cash purchase payments affect cash, not digital s
   assert.equal(totals.digitalSettlement.netDigitalBalance, 1500);
 });
 
+test("cheque collections are recorded as non-cash but not counted as digital settlement", () => {
+  const totals = calculateReportTotals({
+    openingCashBalance: 100,
+    receipts: [
+      { paymentMode: "CASH", amount: 100 },
+      { paymentMode: "CHEQUE", amount: 500 },
+      { paymentMode: "UPI", amount: 50 },
+    ],
+    expenses: [{ paymentMode: "CHEQUE", amount: 20 }],
+  });
+
+  assert.equal(totals.totalReceipt, 650);
+  assert.equal(totals.totalCashReceipts, 100);
+  assert.equal(totals.totalDigitalReceipts, 50);
+  assert.equal(totals.totalDigitalExpenses, 0);
+  assert.equal(totals.closingBalance, 200);
+  assert.equal(totals.digitalSettlement.netDigitalBalance, 50);
+});
+
+test("manual cash sales and their sale receipts are not double-counted in closing cash", () => {
+  const totals = calculateReportTotals({
+    openingCashBalance: 100,
+    receipts: [
+      { classification: "TODAYS_SALE", paymentMode: "CASH", amount: 50 },
+      { classification: "OLD_RECOVERY", paymentMode: "CASH", amount: 20 },
+    ],
+    sectionData: {
+      sales: { manualRows: [{ invoiceNo: "INV-1", amount: 50, paymentMode: "CASH" }] },
+    },
+  });
+
+  assert.equal(totals.closingBalance, 170);
+});
+
+test("daily transactions apply cash-only inflow and outflow rules", () => {
+  const transactions = [
+    { transactionType: "CASH_SALE", paymentMode: "CASH", amount: 100 },
+    { transactionType: "ONLINE_SALE", paymentMode: "UPI", amount: 300 },
+    { transactionType: "CREDIT_SALE", paymentMode: "CREDIT", amount: 400 },
+    { transactionType: "CREDIT_RECOVERY", paymentMode: "CASH", amount: 50 },
+    { transactionType: "ADVANCE_RECEIVED", paymentMode: "UPI", amount: 25 },
+    { transactionType: "CASH_RECEIVED_FROM_COMPANY", paymentMode: "CASH", amount: 20 },
+    { transactionType: "BANK_WITHDRAWAL", paymentMode: "CASH", amount: 30 },
+    { transactionType: "CASH_EXPENSE", paymentMode: "CASH", amount: 10 },
+    { transactionType: "CASH_DEPOSIT", paymentMode: "CASH", amount: 40 },
+    { transactionType: "CUSTOMER_REFUND", paymentMode: "CASH", amount: 15 },
+    { transactionType: "SUPPLIER_PAYMENT", paymentMode: "CASH", amount: 20 },
+    { transactionType: "PAINTER_CASHBACK_PAID", paymentMode: "CASH", amount: 5 },
+    { transactionType: "CASH_TRANSFER_TO_COMPANY", paymentMode: "CASH", amount: 10 },
+  ];
+
+  assert.equal(transactions.reduce((total, row) => total + getDailyTransactionCashEffect(row), 0), 100);
+  assert.equal(getDailyTransactionCashEffect({
+    transactionType: "CASH_SALE",
+    paymentMode: "CASH",
+    amount: 100,
+    approvalStatus: "REJECTED",
+  }), 0);
+  assert.equal(calculateReportTotals({ openingCashBalance: 500, transactions }).closingBalance, 600);
+});
+
 test("linked ERP snapshots are included in totals without creating transactions", () => {
   const totals = calculateReportTotals({
     openingCashBalance: 1000,
@@ -102,4 +166,26 @@ test("linked ERP snapshots are included in totals without creating transactions"
 test("next report opening cash carries forward the previous actual count when available", () => {
   assert.equal(getCarryForwardClosingAmount({ actualClosingCash: 875, closingBalance: 900 }), 875);
   assert.equal(getCarryForwardClosingAmount({ closingBalance: 900 }), 900);
+});
+
+test("opening cash lookup uses only the prior approved report for the same store", async (t) => {
+  let filter;
+  t.mock.method(DailyCashReport, "findOne", (query) => {
+    filter = query;
+    return { sort: async () => null };
+  });
+
+  await getPreviousSubmittedClosing({
+    reportDate: new Date("2026-12-17"),
+    reportTime: "09:00",
+    branch: "Store A",
+    storeName: "Store A",
+    storeId: "store-id",
+  });
+
+  assert.equal(filter.status, "APPROVED");
+  assert.deepEqual(filter.$or, [
+    { storeId: "store-id" },
+    { storeId: null, branch: "Store A", storeName: "Store A" },
+  ]);
 });

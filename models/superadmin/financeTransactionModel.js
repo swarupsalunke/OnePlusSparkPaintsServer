@@ -61,6 +61,12 @@ const financeTransactionSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
+    creditPeriodDays: {
+      type: Number,
+      min: 0,
+      max: 3650,
+      default: 30,
+    },
 
     paymentMode: {
       type: String,
@@ -110,6 +116,8 @@ const financeTransactionSchema = new mongoose.Schema(
     timestamps: true,
   }
 );
+
+financeTransactionSchema.index({ assignedTo: 1, storeId: 1, type: 1, date: 1 });
 
 module.exports = mongoose.model(
   "FinanceTransaction",
