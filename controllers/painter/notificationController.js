@@ -9,7 +9,7 @@ const getPainterNotifications = async (req, res) => {
     })
       .sort({ sentOn: -1 })
       .select(
-        "title message sentOn channel link attachment attachmentType createdAt"
+      "title message sentOn link attachment attachmentType createdAt"
       );
 
     return res.status(200).json({

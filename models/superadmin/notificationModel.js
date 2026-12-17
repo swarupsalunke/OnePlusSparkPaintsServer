@@ -8,12 +8,6 @@ const notificationSchema = new mongoose.Schema(
       trim: true,
     },
 
-    channel: {
-      type: String,
-      enum: ["PUSH", "EMAIL", "SMS"],
-      required: true,
-    },
-
     userType: {
       type: String,
       enum: [
@@ -23,6 +17,7 @@ const notificationSchema = new mongoose.Schema(
         "PAINTERS",
         "SALES_EXECUTIVES",
         "REFERRERS",
+        "STORE_MANAGERS",
         "STORE_STAFF",
         "SUBSCRIBERS",
       ],
@@ -38,12 +33,6 @@ const notificationSchema = new mongoose.Schema(
     message: {
       type: String,
       required: true,
-      trim: true,
-    },
-
-    territory: {
-      type: String,
-      default: "",
       trim: true,
     },
 
@@ -63,6 +52,11 @@ const notificationSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+
+    readBy: [{
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+    }],
 
     openRate: {
       type: String,

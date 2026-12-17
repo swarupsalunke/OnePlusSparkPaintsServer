@@ -7,6 +7,7 @@ const roleMiddleware = require("../../middleware/roleMiddleware");
 const {
   createNotification,
   getRecipientNotifications,
+  markRecipientNotificationRead,
   getNotifications,
   getNotificationById,
   updateNotification,
@@ -21,6 +22,7 @@ router.post(
 );
 
 router.get("/inbox", authMiddleware, getRecipientNotifications);
+router.post("/:id/read", authMiddleware, markRecipientNotificationRead);
 
 router.get(
   "/",
