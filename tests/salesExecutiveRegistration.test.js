@@ -62,11 +62,12 @@ test("dealer registration validates required documents and contact details", asy
 test("painter registration checks data, documents and ownership", async () => {
   const originals = { user: User.findById, userFind: User.findOne, find: PainterRegistration.findOne, create: PainterRegistration.create };
   const executive = id();
+  let created;
   try {
-    User.findById = async () => ({ _id: executive, role: "SALES_EXECUTIVE" });
+    User.findById = async () => ({ _id: executive, role: "SALES_EXECUTIVE", name: "Sales Rep" });
     User.findOne = async () => null;
     PainterRegistration.findOne = async () => null;
-    PainterRegistration.create = async (data) => data;
+    PainterRegistration.create = async (data) => { created = data; return data; };
     const req = { user: { userId: executive }, body: {
       name: "Painter", mobile: "9876543210", address: "Street", city: "City", serviceableArea: "Area",
       experience: "1", specialization: "Interior", bankAccountNumber: "123", ifscCode: "ifsc",
@@ -78,6 +79,11 @@ test("painter registration checks data, documents and ownership", async () => {
     assert.equal((await run()).code, 400);
     req.body.experience = "1";
     assert.equal((await run()).code, 201);
+    assert.deepEqual(created.registrationSource, {
+      type: "SALES_EXECUTIVE",
+      referenceId: String(executive),
+      name: "Sales Rep",
+    });
     PainterRegistration.findOne = (filter) => {
       assert.equal(String(filter.salesExecutive), String(executive));
       return { populate() { return this; }, then(resolve) { resolve(null); } };
@@ -105,6 +111,7 @@ test("review stores correction remarks and painter serviceable area", async () =
     status: "PENDING", mobile: "9876543210", name: "Painter", email: "painter@example.test",
     address: "Home address", city: "City", serviceableArea: "Different service area",
     aadhaar: "a", profilePhoto: "p", passbook: "b", bankAccountNumber: "123", ifscCode: "IFSC",
+    registrationSource: { type: "SALES_EXECUTIVE", referenceId: String(id()), name: "Sales Rep" },
     async save() {},
   };
   let profileData;
@@ -116,7 +123,7 @@ test("review stores correction remarks and painter serviceable area", async () =
     User.create = async () => ({ _id: painterUserId, email: painter.email });
     DealerRegistration.findById = async () => dealer;
     PainterRegistration.findById = async () => painter;
-    PainterProfile.findOneAndUpdate = async (filter, data) => { if (data.serviceableArea) profileData = data; };
+    PainterProfile.findOneAndUpdate = async (filter, data) => { if (data.registrationSource) profileData = data; };
     PainterBankDetails.findOneAndUpdate = async () => null;
     let res = response();
     await reviewDealerRegistration({ user: { userId: admin }, params: { id: String(id()) }, body: { status: "CORRECTION_REQUIRED", remarks: "Correct document" } }, res);
@@ -126,6 +133,7 @@ test("review stores correction remarks and painter serviceable area", async () =
     await reviewPainterRegistration({ user: { userId: admin, role: "SUPER_ADMIN" }, params: { id: String(id()) }, body: { status: "KYC_VERIFIED" } }, res);
     assert.equal(res.code, 200);
     assert.equal(profileData.serviceableArea, "Different service area");
+    assert.equal(profileData.registrationSource.type, "SALES_EXECUTIVE");
   } finally {
     User.findById = originals.userById;
     User.findOne = originals.userFind;

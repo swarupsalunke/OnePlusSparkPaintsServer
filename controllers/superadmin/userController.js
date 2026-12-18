@@ -254,6 +254,26 @@ const createUser = async (req, res) => {
       });
     }
 
+    if (role === "PAINTER") {
+      const normalizedPainterMobile = String(mobile).trim();
+      if (!/^\d{10}$/.test(normalizedPainterMobile)) {
+        return res.status(400).json({ success: false, message: "Painter mobile number must contain 10 digits." });
+      }
+      const [existingPainter, existingRegistration] = await Promise.all([
+        User.exists({ role: "PAINTER", mobile: normalizedPainterMobile }),
+        PainterRegistration.exists({
+          mobile: normalizedPainterMobile,
+          status: { $ne: "REJECTED" },
+        }),
+      ]);
+      if (existingPainter || existingRegistration) {
+        return res.status(409).json({
+          success: false,
+          message: "A Painter account or registration already exists for this mobile number.",
+        });
+      }
+    }
+
     if (employeeId) {
       if (!mongoose.isValidObjectId(employeeId) || !["STORE_EMPLOYEE", "STORE_CASHIER"].includes(role)) {
         return res.status(400).json({ success: false, message: "Invalid employee or store user role" });
@@ -488,6 +508,13 @@ const createUser = async (req, res) => {
         profileImage: profilePicture,
         city: city || "",
         serviceableArea: "",
+        registrationSource: {
+          type: "COMPANY_ADMIN",
+          referenceId: String(req.user?.userId || ""),
+          name: "Company Admin",
+          assignedBy: req.user?.userId || null,
+          assignedAt: new Date(),
+        },
       });
     }
 
@@ -2256,6 +2283,7 @@ const previewUsersImport = async (req, res) => {
 
     const seenUserIds = new Set();
     const seenEmails = new Set();
+    const seenPainterMobiles = new Set();
 
     normalizedRows.forEach(({ user, errors }) => {
       if (!user.userId) errors.push("User ID is required");
@@ -2423,9 +2451,13 @@ const confirmUsersImport = async (req, res) => {
       if (normalizedEmail && seenEmails.has(normalizedEmail)) {
         errors.push("Duplicate email in import");
       }
+      if (normalizedRole === "PAINTER" && normalizedMobile && seenPainterMobiles.has(normalizedMobile)) {
+        errors.push("Duplicate Painter mobile number in import");
+      }
 
       seenUserIds.add(normalizedUserId);
       seenEmails.add(normalizedEmail);
+      if (normalizedRole === "PAINTER") seenPainterMobiles.add(normalizedMobile);
 
       // Recheck duplicates in database
       if (normalizedUserId) {
@@ -2445,6 +2477,22 @@ const confirmUsersImport = async (req, res) => {
 
         if (existingEmail) {
           errors.push("Email already exists");
+        }
+        if (normalizedRole === "PAINTER") {
+          if (!/^\d{10}$/.test(normalizedMobile)) {
+            errors.push("Painter mobile number must contain 10 digits");
+          } else {
+            const [existingPainter, existingRegistration] = await Promise.all([
+              User.exists({ role: "PAINTER", mobile: normalizedMobile }),
+              PainterRegistration.exists({
+                mobile: normalizedMobile,
+                status: { $ne: "REJECTED" },
+              }),
+            ]);
+            if (existingPainter || existingRegistration) {
+              errors.push("A Painter account or registration already exists for this mobile number");
+            }
+          }
         }
       }
 
@@ -2510,6 +2558,13 @@ const confirmUsersImport = async (req, res) => {
             profileImage: "",
             city: "",
             serviceableArea: "",
+            registrationSource: {
+              type: "COMPANY_ADMIN",
+              referenceId: String(req.user?.userId || ""),
+              name: "Company Admin",
+              assignedBy: req.user?.userId || null,
+              assignedAt: new Date(),
+            },
           });
         }
 

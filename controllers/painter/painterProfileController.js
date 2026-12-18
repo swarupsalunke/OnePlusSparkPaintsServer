@@ -22,7 +22,7 @@ const getMyProfile = async (req, res) => {
     }
 
     const user = await User.findById(painterId)
-      .select("status kycStatus kycRemarks")
+      .select("status kycStatus")
       .lean();
     const [wallet, tiers] = await Promise.all([
       RewardWallet.findOne({
@@ -41,7 +41,6 @@ const getMyProfile = async (req, res) => {
     profileData.tier = currentTier?.tierName || "-";
     profileData.kycStatus = kycStatus;
     profileData.accountStatus = user?.status || "ACTIVE";
-    profileData.kycRemarks = user?.kycRemarks || "";
     profileData.payoutEligible = kycStatus === "APPROVED";
 
     res.status(200).json({

@@ -200,6 +200,11 @@ exports.createPainterRegistration = async (req, res) => {
       passbook,
       cancelledCheque,
       status: "PENDING",
+      registrationSource: {
+        type: "SALES_EXECUTIVE",
+        referenceId: String(salesExecutive._id),
+        name: salesExecutive.name,
+      },
     };
     const registration = existing
       ? await PainterRegistration.findOneAndUpdate(
@@ -502,6 +507,11 @@ exports.reviewPainterRegistration = async (req, res) => {
         },
       });
 
+      const registrationSource =
+        registration.registrationSource?.toObject?.() ||
+        registration.registrationSource ||
+        {};
+      const sourceType = registrationSource.type || "SALES_EXECUTIVE";
       await PainterProfile.findOneAndUpdate(
         { painterId: painterUser._id },
         {
@@ -512,6 +522,13 @@ exports.reviewPainterRegistration = async (req, res) => {
           profileImage: registration.profilePhoto,
           city: registration.city,
           serviceableArea: registration.serviceableArea,
+          registrationSource: {
+            type: sourceType,
+            referenceId: registrationSource.referenceId || String(registration.salesExecutive || ""),
+            name: registrationSource.name || (sourceType === "STORE" ? "Store" : "Sales Executive"),
+            assignedBy: registrationSource.registeredBy || registration.salesExecutive || null,
+            assignedAt: registration.createdAt || new Date(),
+          },
           kycStatus:
             status === "APPROVED" ? "Verified" : "Pending",
         },

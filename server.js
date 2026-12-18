@@ -126,6 +126,7 @@ const dealerReferralRoutes = require("./routes/dealer/dealerReferralRoutes");
 // const dealerComplaintRoutes = require("./routes/dealer/dealerComplaintRoutes");
 const dealerComplaintRoutes = require("./routes/dealer/dealerComplaintRoutes");
 const dealerProfileRoutes = require("./routes/dealer/dealerProfileRoutes");
+const dealerSparkClubRoutes = require("./routes/dealer/dealerSparkClubRoutes");
 
 // Sales
 const salesExecutiveAttendanceRoutes = require("./routes/salesExecutive/salesExecutiveAttendanceRoutes");
@@ -142,6 +143,7 @@ const salesExecutiveComplaintRoutes = require("./routes/salesExecutive/complaint
 const painterListRoutes = require("./routes/salesExecutive/painterListRoutes");
 const targetRoutes = require("./routes/salesExecutive/targetRoutes");
 const followUpRoutes = require("./routes/superadmin/followUpRoutes");
+const painterCRMRoutes = require("./routes/superadmin/painterCRMRoutes");
 const salesExecutiveFollowUpRoutes = require("./routes/salesExecutive/FollowUpRoutes");
 const salesProfileRoutes = require("./routes/salesExecutive/salesProfileRoutes");
 const salesExecutiveDashboardRoutes = require("./routes/salesExecutive/dashboardRoutes");
@@ -344,6 +346,7 @@ app.use("/api/greetings", greetingRoutes);
 app.use("/api/feedback", feedbackRoutes);
 app.use("/api/loyalty-tiers", loyaltyTierRoutes);
 app.use("/api/follow-ups", followUpRoutes);
+app.use("/api/painter-crm", painterCRMRoutes);
 app.use("/api/sales-visits", salesVisitRoutes);
 app.use("/api/bank-payments", bankPaymentRoutes);
 app.use("/api/approvals", approvalRoutes);
@@ -422,6 +425,7 @@ app.use("/api/dealer/referrals", dealerReferralRoutes);
 // app.use("/api/dealer/complaints", dealerComplaintRoutes);
 app.use("/api/dealer/complaints", dealerComplaintRoutes);
 app.use("/api/dealer/profile", dealerProfileRoutes);
+app.use("/api/dealer/spark-club", dealerSparkClubRoutes);
 
 // Sales
 app.use("/api/sales-executive/attendance", salesExecutiveAttendanceRoutes);

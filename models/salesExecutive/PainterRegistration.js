@@ -11,7 +11,28 @@ const painterRegistrationSchema = new mongoose.Schema(
     salesExecutive: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
-      required: true,
+      default: null,
+    },
+
+    storeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Store",
+      default: null,
+    },
+
+    registrationSource: {
+      type: {
+        type: String,
+        enum: ["SALES_EXECUTIVE", "STORE", "DEALER"],
+        default: "SALES_EXECUTIVE",
+      },
+      referenceId: { type: String, trim: true, default: "" },
+      name: { type: String, trim: true, default: "" },
+      registeredBy: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+        default: null,
+      },
     },
 
     // Painter Details

@@ -1,5 +1,7 @@
 const RewardWallet = require("../../models/superadmin/RewardWallet");
 const RewardTransaction = require("../../models/superadmin/RewardTransaction");
+const PainterProfile = require("../../models/painter/PainterProfile");
+const Store = require("../../models/superadmin/Store");
 const User = require("../../models/superadmin/User");
 const Scheme = require("../../models/superadmin/schemeModel");
 const PainterScan = require("../../models/painter/PainterScan");
@@ -29,7 +31,7 @@ const getPainterDashboard = async (req, res) => {
     // ==========================================
 
     const painter = await User.findById(painterId).select(
-      "name userId email mobile role profilePicture"
+      "name userId email mobile role profilePicture status kycStatus"
     );
 
     if (!painter) {
@@ -43,9 +45,57 @@ const getPainterDashboard = async (req, res) => {
     // REWARD WALLET
     // ==========================================
 
-    const wallet = await RewardWallet.findOne({
-      user: painterId,
-    });
+    const [wallet, profile] = await Promise.all([
+      RewardWallet.findOne({
+        user: painterId,
+        userType: "PAINTER",
+      }),
+      PainterProfile.findOne({ painterId })
+        .select("registrationSource")
+        .lean(),
+    ]);
+
+    const source = profile?.registrationSource || {};
+    let registrationSource = {
+      type: source.type || "UNKNOWN",
+      label: "Not assigned",
+      name: source.name || "",
+      identifier: "",
+      location: "",
+    };
+
+    if (["STORE", "FRANCHISE"].includes(source.type) && source.referenceId) {
+      const store = await Store.findOne({
+        _id: source.referenceId,
+        isDraft: { $ne: true },
+      }).select("storeName storeCode ownershipType address city").lean();
+      const isFranchise = source.type === "FRANCHISE" ||
+        store?.ownershipType === "FRANCHISE_OWNED";
+      registrationSource = {
+        type: isFranchise ? "FRANCHISE" : "STORE",
+        label: isFranchise ? "Franchise" : "Store",
+        name: store?.storeName || source.name || "",
+        identifier: store?.storeCode || "",
+        location: [store?.address, store?.city].filter(Boolean).join(", "),
+      };
+    } else if (source.type === "DEALER" && source.referenceId) {
+      const dealer = await User.findOne({
+        _id: source.referenceId,
+        role: "DEALER",
+      }).select("name userId").lean();
+      registrationSource = {
+        type: "DEALER",
+        label: "Dealer",
+        name: dealer?.name || source.name || "",
+        identifier: dealer?.userId || "",
+        location: "",
+      };
+    } else if (source.type && source.type !== "UNKNOWN") {
+      registrationSource = {
+        ...registrationSource,
+        label: source.type.replaceAll("_", " "),
+      };
+    }
 
     const totalRewardPoints =
       wallet?.currentPoints || 0;
@@ -81,6 +131,7 @@ const getPainterDashboard = async (req, res) => {
     const transactions =
       await RewardTransaction.find({
         user: painterId,
+        userType: "PAINTER",
       })
         .sort({ createdAt: -1 })
         .limit(10)
@@ -228,6 +279,9 @@ const getPainterDashboard = async (req, res) => {
         role: painter.role,
         profilePicture:
           painter.profilePicture,
+        kycStatus: painter.kycStatus || "NOT_SUBMITTED",
+        accountStatus: painter.status || "ACTIVE",
+        registrationSource,
       },
 
       summary: {
