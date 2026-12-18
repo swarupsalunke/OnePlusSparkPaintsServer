@@ -344,6 +344,12 @@ const saveDailyCashReportSection = async (req, res) => {
     })) {
       return res.status(400).json({ success: false, message: "Select a valid payment mode for every transaction" });
     }
+    if (sectionKey === "attendance" && manualRows.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Attendance is read-only; use Attendance Management correction approval",
+      });
+    }
     if (sectionKey === "attendance" && manualRows.some((item) =>
       !["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "WEEKLY_OFF"].includes(item.status)
     )) {

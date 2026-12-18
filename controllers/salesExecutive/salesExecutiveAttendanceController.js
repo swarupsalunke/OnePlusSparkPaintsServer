@@ -1,8 +1,44 @@
 const SalesExecutiveAttendance = require("../../models/salesExecutive/SalesExecutiveAttendance");
+const Attendance = require("../../models/superadmin/attendanceModel");
+const Store = require("../../models/superadmin/Store");
 
 const ATTENDANCE_TIME_ZONE = "Asia/Kolkata";
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const VALID_STATUSES = ["CHECKED_IN", "CHECKED_OUT"];
+
+const syncCentralAttendance = async ({ salesExecutiveId, today, status, checkIn, checkOut, remarks }) => {
+  try {
+    const stores = await Store.find({
+      $or: [
+        { "cashierAssignment.primaryUser": salesExecutiveId },
+        { "cashierAssignment.alternateUser": salesExecutiveId },
+        { "managerAssignment.user": salesExecutiveId },
+        { "managerAssignment.assistantManagerUser": salesExecutiveId },
+        { "managerAssignment.alternateManagerUser": salesExecutiveId },
+      ],
+      status: "ACTIVE",
+    }).select("_id").lean();
+    const storeId = stores.length === 1 ? stores[0]._id : null;
+    const attendanceDate = new Date(`${today}T00:00:00.000Z`);
+    await Attendance.findOneAndUpdate(
+      { salesExecutive: salesExecutiveId, date: attendanceDate },
+      {
+        $set: {
+          salesExecutive: salesExecutiveId,
+          storeId,
+          date: attendanceDate,
+          status: status === "CHECKED_OUT" ? "PRESENT" : "PRESENT",
+          checkIn: checkIn ? new Date(checkIn).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false }) : "",
+          checkOut: checkOut ? new Date(checkOut).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false }) : "",
+          remarks: remarks || "",
+        },
+      },
+      { upsert: true, new: true, runValidators: true }
+    );
+  } catch (error) {
+    console.error("Central attendance sync error:", error);
+  }
+};
 
 const getTodayDate = (date = new Date()) => {
   const dateParts = new Intl.DateTimeFormat("en-CA", {
@@ -110,6 +146,13 @@ const checkIn = async (req, res) => {
         },
         status: "CHECKED_IN",
       });
+      await syncCentralAttendance({
+        salesExecutiveId,
+        today,
+        status: "CHECKED_IN",
+        checkIn: attendance.checkIn.timestamp,
+        remarks: attendance.checkIn.remarks,
+      });
     } catch (error) {
       if (error.code === 11000) {
         return res.status(409).json({
@@ -179,6 +222,14 @@ const checkOut = async (req, res) => {
     attendance.status = "CHECKED_OUT";
 
     await attendance.save();
+    await syncCentralAttendance({
+      salesExecutiveId,
+      today,
+      status: "CHECKED_OUT",
+      checkIn: attendance.checkIn?.timestamp,
+      checkOut: attendance.checkOut?.timestamp,
+      remarks: attendance.checkIn?.remarks,
+    });
 
     return res.status(200).json({
       success: true,

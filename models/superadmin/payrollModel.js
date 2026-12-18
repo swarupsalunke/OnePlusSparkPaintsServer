@@ -50,6 +50,21 @@ const payrollSchema = new mongoose.Schema(
       enum: ["PENDING", "PAID"],
       default: "PENDING",
     },
+    workingDays: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    leaveDays: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    absentDays: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
   },
   { timestamps: true }
 );

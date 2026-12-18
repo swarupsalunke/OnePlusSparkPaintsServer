@@ -2,6 +2,8 @@
 const Employee = require("../../models/superadmin/employeeModel");
 const EmployeeSalary = require("../../models/superadmin/employeeSalaryModel");
 const Payroll = require("../../models/superadmin/payrollModel");
+const Attendance = require("../../models/superadmin/attendanceModel");
+const Leave = require("../../models/superadmin/leaveModel");
 
 // GET EMPLOYEE SALARY
 exports.getEmployeeSalary = async (req, res) => {
@@ -65,6 +67,36 @@ exports.saveEmployeeSalary = async (req, res) => {
         message: "Deductions cannot exceed gross salary",
       });
     }
+
+    const monthStart = new Date(Date.UTC(payrollYear, payrollMonth - 1, 1));
+    const monthEnd = new Date(Date.UTC(payrollYear, payrollMonth, 1));
+    const attendanceRecords = await Attendance.find({
+      employee: employeeId,
+      date: { $gte: monthStart, $lt: monthEnd },
+      approvalStatus: { $ne: "REJECTED" },
+    }).lean();
+    const workingDays = attendanceRecords.reduce((total, record) => {
+      if (record.status === "PRESENT") return total + 1;
+      if (record.status === "HALF_DAY") return total + 0.5;
+      return total;
+    }, 0);
+    const absentDays = attendanceRecords.filter((record) => record.status === "ABSENT").length;
+    const approvedLeaves = await Leave.find({
+      employee: employeeId,
+      status: "APPROVED",
+      startDate: { $lt: monthEnd },
+      endDate: { $gte: monthStart },
+    }).lean();
+    const leaveDaySet = new Set();
+    approvedLeaves.forEach((leave) => {
+      const cursor = new Date(Math.max(new Date(leave.startDate).getTime(), monthStart.getTime()));
+      const end = new Date(Math.min(new Date(leave.endDate).getTime(), monthEnd.getTime() - 1));
+      while (cursor <= end) {
+        leaveDaySet.add(cursor.toISOString().slice(0, 10));
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+      }
+    });
+    const leaveDays = leaveDaySet.size;
 
     const salary = await EmployeeSalary.findOneAndUpdate(
       { employee: employeeId },
@@ -174,6 +206,9 @@ exports.processPayroll = async (req, res) => {
         allowances: allowance,
         deductions: deduction,
         netSalary,
+        workingDays,
+        leaveDays,
+        absentDays,
       },
       { upsert: true, new: true, runValidators: true }
     ).populate("employee", "employeeId name department designation");

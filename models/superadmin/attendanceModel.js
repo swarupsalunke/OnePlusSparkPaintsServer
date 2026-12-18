@@ -1,12 +1,13 @@
 
-import mongoose from "mongoose";
+const mongoose = require("mongoose");
 
 const attendanceSchema = new mongoose.Schema(
     {
         employee: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "Employee",
-            required: true,
+            default: null,
+            index: true,
         },
         storeId: {
             type: mongoose.Schema.Types.ObjectId,
@@ -22,8 +23,14 @@ const attendanceSchema = new mongoose.Schema(
 
         status: {
             type: String,
-            enum: ["PRESENT", "ABSENT", "HALF_DAY"],
+            enum: ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "WEEKLY_OFF"],
             required: true,
+        },
+        salesExecutive: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "User",
+            default: null,
+            index: true,
         },
 
         checkIn: {
@@ -41,6 +48,30 @@ const attendanceSchema = new mongoose.Schema(
             default: "",
             trim: true,
         },
+        approvalStatus: {
+            type: String,
+            enum: ["NOT_REQUIRED", "PENDING", "APPROVED", "REJECTED"],
+            default: "NOT_REQUIRED",
+        },
+        correctionNote: {
+            type: String,
+            default: "",
+            trim: true,
+        },
+        requestedBy: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "User",
+            default: null,
+        },
+        approvedBy: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "User",
+            default: null,
+        },
+        approvedAt: {
+            type: Date,
+            default: null,
+        },
     },
     {
         timestamps: true,
@@ -50,9 +81,13 @@ const attendanceSchema = new mongoose.Schema(
 // One attendance record per employee per day
 attendanceSchema.index(
     { employee: 1, date: 1 },
-    { unique: true }
+    { unique: true, partialFilterExpression: { employee: { $type: "objectId" } } }
+);
+attendanceSchema.index(
+    { salesExecutive: 1, date: 1 },
+    { unique: true, partialFilterExpression: { salesExecutive: { $type: "objectId" } } }
 );
 
 const Attendance = mongoose.model("Attendance", attendanceSchema);
 
-export default Attendance;
+module.exports = Attendance;

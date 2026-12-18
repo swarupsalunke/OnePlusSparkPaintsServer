@@ -1,12 +1,13 @@
 
-import Attendance from "../../models/superadmin/attendanceModel.js";
-import Employee from "../../models/superadmin/employeeModel.js";
-import Store from "../../models/superadmin/Store.js";
+const Attendance = require("../../models/superadmin/attendanceModel");
+const Employee = require("../../models/superadmin/employeeModel");
+const Store = require("../../models/superadmin/Store");
+const User = require("../../models/superadmin/User");
 
 // Mark or update attendance
-export const markAttendance = async (req, res) => {
+const markAttendance = async (req, res) => {
     try {
-        const { employee, date, status, checkIn, checkOut, remarks } = req.body;
+        const { employee, date, status, checkIn, checkOut, remarks, storeId } = req.body;
 
         if (!employee || !date || !status) {
             return res.status(400).json({
@@ -15,7 +16,7 @@ export const markAttendance = async (req, res) => {
             });
         }
 
-        const validStatuses = ["PRESENT", "ABSENT", "HALF_DAY"];
+        const validStatuses = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "WEEKLY_OFF"];
 
         if (!validStatuses.includes(status)) {
             return res.status(400).json({
@@ -48,12 +49,21 @@ export const markAttendance = async (req, res) => {
             status: "ACTIVE",
             $or: [
                 { "managerAssignment.employee": employeeExists._id },
+                { "managerAssignment.assistantManagerEmployee": employeeExists._id },
+                { "managerAssignment.alternateManagerEmployee": employeeExists._id },
                 { "cashierAssignment.primary": employeeExists._id },
                 { "cashierAssignment.alternate": employeeExists._id },
                 { employeeAssignmentDetails: { $elemMatch: { employee: employeeExists._id, employmentStatus: "ACTIVE" } } },
             ],
         }).select("_id").lean();
-        const storeId = assignedStores.length === 1 ? assignedStores[0]._id : null;
+        const assignedStoreIds = assignedStores.map((store) => String(store._id));
+        let resolvedStoreId = storeId || (assignedStoreIds.length === 1 ? assignedStores[0]._id : null);
+        if (resolvedStoreId && !assignedStoreIds.includes(String(resolvedStoreId))) {
+            return res.status(400).json({
+                success: false,
+                message: "Employee is not assigned to the selected store",
+            });
+        }
 
         const attendance = await Attendance.findOneAndUpdate(
             {
@@ -66,7 +76,7 @@ export const markAttendance = async (req, res) => {
                     checkIn: checkIn || "",
                     checkOut: checkOut || "",
                     remarks: remarks || "",
-                    storeId,
+                    storeId: resolvedStoreId,
                 },
             },
             {
@@ -93,9 +103,9 @@ export const markAttendance = async (req, res) => {
 };
 
 // Get attendance records
-export const getAttendance = async (req, res) => {
+const getAttendance = async (req, res) => {
     try {
-        const { date, employee } = req.query;
+        const { date, employee, storeId, month, year, from, to } = req.query;
 
         const filter = {};
 
@@ -113,10 +123,71 @@ export const getAttendance = async (req, res) => {
 
             attendanceDate.setUTCHours(0, 0, 0, 0);
             filter.date = attendanceDate;
+        } else if (from || to || (month && year)) {
+            if (month && year) {
+                const start = new Date(Date.UTC(Number(year), Number(month) - 1, 1));
+                const end = new Date(Date.UTC(Number(year), Number(month), 1));
+                if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+                    return res.status(400).json({ success: false, message: "Invalid month or year" });
+                }
+                filter.date = { $gte: start, $lt: end };
+            } else {
+                const range = {};
+                if (from) {
+                    const start = new Date(from);
+                    if (Number.isNaN(start.getTime())) return res.status(400).json({ success: false, message: "Invalid from date" });
+                    start.setUTCHours(0, 0, 0, 0);
+                    range.$gte = start;
+                }
+                if (to) {
+                    const end = new Date(to);
+                    if (Number.isNaN(end.getTime())) return res.status(400).json({ success: false, message: "Invalid to date" });
+                    end.setUTCHours(23, 59, 59, 999);
+                    range.$lte = end;
+                }
+                if (Object.keys(range).length) filter.date = range;
+            }
+        }
+
+        if (storeId) filter.storeId = storeId;
+
+        const role = String(req.user?.role || "").toUpperCase();
+        const adminRoles = ["SUPER_ADMIN", "DIRECTOR"];
+        if (!adminRoles.includes(role) && req.user?.userId) {
+            const currentUser = await User.findById(req.user.userId).select("role employee assignedStores").lean();
+            if (!currentUser) {
+                return res.status(401).json({ success: false, message: "Authenticated user not found" });
+            }
+            if (["STORE_MANAGER", "MANAGER"].includes(currentUser.role)) {
+                const assignedStores = await Store.find({
+                    $or: [
+                        { "managerAssignment.user": currentUser._id },
+                        { "managerAssignment.assistantManagerUser": currentUser._id },
+                        { "managerAssignment.alternateManagerUser": currentUser._id },
+                        ...(currentUser.employee ? [
+                            { "managerAssignment.employee": currentUser.employee },
+                            { "managerAssignment.assistantManagerEmployee": currentUser.employee },
+                            { "managerAssignment.alternateManagerEmployee": currentUser.employee },
+                        ] : []),
+                    ],
+                }).select("_id").lean();
+                const storeIds = assignedStores.map((store) => store._id);
+                if (storeId && !storeIds.some((id) => String(id) === String(storeId))) {
+                    return res.status(403).json({ success: false, message: "You can only access attendance for your assigned store" });
+                }
+                if (storeIds.length) filter.storeId = { $in: storeIds };
+                else filter._id = { $in: [] };
+            } else if (currentUser.employee) {
+                filter.employee = currentUser.employee;
+            } else {
+                filter.salesExecutive = currentUser._id;
+            }
         }
 
         const attendance = await Attendance.find(filter)
             .populate("employee", "employeeId name department designation")
+            .populate("storeId", "storeName storeCode")
+            .populate("salesExecutive", "name userId role")
             .sort({ date: -1, createdAt: -1 });
 
         return res.status(200).json({
@@ -133,4 +204,60 @@ export const getAttendance = async (req, res) => {
             error: error.message,
         });
     }
+};
+
+const requestAttendanceCorrection = async (req, res) => {
+    try {
+        const { status, checkIn, checkOut, correctionNote } = req.body;
+        if (!["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "WEEKLY_OFF"].includes(status)) {
+            return res.status(400).json({ success: false, message: "Invalid attendance status" });
+        }
+        const attendance = await Attendance.findById(req.params.id);
+        if (!attendance) {
+            return res.status(404).json({ success: false, message: "Attendance record not found" });
+        }
+        attendance.status = status;
+        attendance.checkIn = checkIn || attendance.checkIn || "";
+        attendance.checkOut = checkOut || attendance.checkOut || "";
+        attendance.correctionNote = String(correctionNote || "").trim();
+        attendance.requestedBy = req.user?.userId || null;
+        attendance.approvalStatus = "PENDING";
+        await attendance.save();
+        return res.status(200).json({ success: true, message: "Correction request submitted", data: attendance });
+    } catch (error) {
+        console.error("Attendance correction error:", error);
+        return res.status(500).json({ success: false, message: "Failed to submit correction request" });
+    }
+};
+
+const approveAttendanceCorrection = async (req, res) => {
+    try {
+        const role = String(req.user?.role || "").toUpperCase();
+        if (!["SUPER_ADMIN", "DIRECTOR", "STORE_MANAGER", "MANAGER"].includes(role)) {
+            return res.status(403).json({ success: false, message: "Only administrators and store managers can approve attendance corrections" });
+        }
+        const { approvalStatus } = req.body;
+        if (!["APPROVED", "REJECTED"].includes(approvalStatus)) {
+            return res.status(400).json({ success: false, message: "Approval status must be APPROVED or REJECTED" });
+        }
+        const attendance = await Attendance.findById(req.params.id);
+        if (!attendance) {
+            return res.status(404).json({ success: false, message: "Attendance record not found" });
+        }
+        attendance.approvalStatus = approvalStatus;
+        attendance.approvedBy = req.user?.userId || null;
+        attendance.approvedAt = new Date();
+        await attendance.save();
+        return res.status(200).json({ success: true, message: `Correction ${approvalStatus.toLowerCase()}`, data: attendance });
+    } catch (error) {
+        console.error("Approve attendance correction error:", error);
+        return res.status(500).json({ success: false, message: "Failed to approve correction request" });
+    }
+};
+
+module.exports = {
+    markAttendance,
+    getAttendance,
+    requestAttendanceCorrection,
+    approveAttendanceCorrection,
 };
