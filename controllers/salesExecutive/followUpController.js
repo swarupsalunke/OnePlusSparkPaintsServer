@@ -83,6 +83,12 @@ exports.createFollowUp = async (req, res) => {
   if (!id) return;
   const result = validateData(req.body);
   if (result.error) return res.status(400).json({ success: false, message: result.error });
+  if (result.data.customerType === "Painter") {
+    return res.status(400).json({
+      success: false,
+      message: "Painter follow-ups must be recorded from the linked Painter profile in Painter CRM",
+    });
+  }
   try {
     const followUp = await FollowUp.create({ ...result.data, salesExecutiveId: id });
     await recordUserActivity({
@@ -130,6 +136,12 @@ const update = async (req, res, statusOnly) => {
   try {
     const followUp = await findOwned(req, res, id);
     if (!followUp) return;
+    if (followUp.customerType === "Painter") {
+      return res.status(400).json({
+        success: false,
+        message: "Legacy Painter follow-ups are read-only; record new activity in Painter CRM",
+      });
+    }
     const body = statusOnly
       ? { status: req.body.status, ...(req.body.nextFollowUpDate !== undefined ? { nextFollowUpDate: req.body.nextFollowUpDate } : {}) }
       : req.body;
@@ -158,6 +170,12 @@ exports.deleteFollowUp = async (req, res) => {
   try {
     const followUp = await findOwned(req, res, id);
     if (!followUp) return;
+    if (followUp.customerType === "Painter") {
+      return res.status(400).json({
+        success: false,
+        message: "Legacy Painter follow-ups are read-only; record new activity in Painter CRM",
+      });
+    }
     await followUp.deleteOne();
     return res.status(200).json({ success: true, message: "Follow-up deleted successfully" });
   } catch (error) {

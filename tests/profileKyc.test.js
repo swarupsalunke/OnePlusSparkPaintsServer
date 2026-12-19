@@ -14,6 +14,7 @@ const PainterFeedback = require("../models/painter/PainterFeedback");
 const PainterVoiceImage = require("../models/painter/PainterVoiceImage");
 const PainterVoiceVideo = require("../models/painter/PainterVoiceVideo");
 const PainterCRMFollowUp = require("../models/painter/PainterCRMFollowUp");
+const PainterCRMAssignment = require("../models/painter/PainterCRMAssignment");
 const LoyaltyTier = require("../models/superadmin/loyaltyTierModel");
 const painterController = require("../controllers/painter/painterProfileController");
 const painterEditController = require("../controllers/painter/painterEditProfileController");
@@ -164,6 +165,214 @@ test("Painter KYC submission uses the authenticated Painter and does not change 
     User.findOne = originalUserFindOne;
     PainterProfile.findOne = originalProfileFindOne;
     PainterAddressDetails.findOneAndUpdate = originalAddressFindOneAndUpdate;
+  }
+});
+
+test("Painter 360 profile denies a Dealer access to a Painter outside their registration channel", async () => {
+  const originalProfileFind = PainterProfile.find;
+  const painterId = new mongoose.Types.ObjectId();
+  PainterProfile.find = () => ({
+    select() { return this; },
+    lean: async () => [],
+  });
+
+  try {
+    const res = response();
+    await painterCRMController.getPainter360Profile({
+      user: { role: "DEALER", userId: new mongoose.Types.ObjectId() },
+      params: { painterId: String(painterId) },
+    }, res);
+
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.body.success, false);
+  } finally {
+    PainterProfile.find = originalProfileFind;
+  }
+});
+
+test("Painter CRM follow-up stores Painter response, comment and selected status", async () => {
+  const originalCreate = PainterCRMFollowUp.create;
+  const originalUserFindOne = User.findOne;
+  const originalUserFindById = User.findById;
+  const originalProfileFindOne = PainterProfile.findOne;
+  const painterId = new mongoose.Types.ObjectId();
+  const actorId = new mongoose.Types.ObjectId();
+  const painter = {
+    _id: painterId,
+    name: "Painter",
+    userId: "P-1001",
+    mobile: "9876543210",
+    select: async () => painter,
+  };
+  const actor = { name: "Admin" };
+  const profile = {
+    registrationSource: {
+      type: "STORE",
+      referenceId: "store-123",
+      name: "Central Store",
+    },
+  };
+  let savedFollowUp;
+  User.findOne = () => ({ select: async () => painter });
+  User.findById = () => ({ select: async () => actor });
+  PainterProfile.findOne = () => ({ lean: async () => profile });
+  PainterCRMFollowUp.create = async (data) => {
+    savedFollowUp = data;
+    return {
+      ...data,
+      populate: async function () { return this; },
+    };
+  };
+
+  try {
+    const res = response();
+    await painterCRMController.createPainterFollowUp({
+      user: { role: "SUPER_ADMIN", userId: actorId },
+      params: { painterId: String(painterId) },
+      body: {
+        purpose: "KYC follow-up",
+        contactMethod: "PHONE",
+        contactStatus: "CONTACTED",
+        response: "Painter requested a callback",
+        note: "Discussed pending KYC documents",
+        nextAction: "Call after documents are ready",
+        status: "PENDING",
+        nextFollowUpDate: "2026-12-22",
+      },
+    }, res);
+
+    assert.equal(res.statusCode, 201);
+    assert.equal(savedFollowUp.response, "Painter requested a callback");
+    assert.equal(savedFollowUp.note, "Discussed pending KYC documents");
+    assert.equal(savedFollowUp.status, "PENDING");
+    assert.equal(savedFollowUp.painterUserId, "P-1001");
+    assert.equal(savedFollowUp.channelName, "Central Store");
+    assert.equal(savedFollowUp.actorName, "Admin");
+    assert.ok(savedFollowUp.followUpDate instanceof Date);
+  } finally {
+    PainterCRMFollowUp.create = originalCreate;
+    User.findOne = originalUserFindOne;
+    User.findById = originalUserFindById;
+    PainterProfile.findOne = originalProfileFindOne;
+  }
+});
+
+test("Painter CRM rejects incomplete follow-up entries before saving", async () => {
+  const originalCreate = PainterCRMFollowUp.create;
+  let saved = false;
+  PainterCRMFollowUp.create = async () => { saved = true; };
+
+  try {
+    const res = response();
+    await painterCRMController.createPainterFollowUp({
+      user: { role: "SUPER_ADMIN", userId: new mongoose.Types.ObjectId() },
+      params: { painterId: new mongoose.Types.ObjectId().toString() },
+      body: { note: "Missing mandatory follow-up fields" },
+    }, res);
+
+    assert.equal(res.statusCode, 400);
+    assert.equal(saved, false);
+  } finally {
+    PainterCRMFollowUp.create = originalCreate;
+  }
+});
+
+test("Permanent executive assignment does not rewrite the Painter registration channel", async () => {
+  const originalUserFind = User.find;
+  const originalUserFindOne = User.findOne;
+  const originalAssignmentCreate = PainterCRMAssignment.create;
+  const originalSourceUpdate = PainterProfile.findOneAndUpdate;
+  const painterId = new mongoose.Types.ObjectId();
+  const executiveId = new mongoose.Types.ObjectId();
+  let savedAssignment;
+  let sourceChanged = false;
+  User.findOne = () => ({ select: async () => ({ _id: executiveId }) });
+  User.find = () => ({ distinct: async () => [painterId] });
+  PainterCRMAssignment.create = async (data) => {
+    savedAssignment = data;
+    return { ...data, populate: async function () { return this; } };
+  };
+  PainterProfile.findOneAndUpdate = async () => { sourceChanged = true; };
+
+  try {
+    const res = response();
+    await painterCRMController.createPainterCRMAssignment({
+      user: { role: "SUPER_ADMIN", userId: new mongoose.Types.ObjectId() },
+      body: {
+        assignmentType: "PERMANENT_PAINTER",
+        assignedTo: String(executiveId),
+        painterIds: [String(painterId)],
+      },
+    }, res);
+
+    assert.equal(res.statusCode, 201);
+    assert.equal(savedAssignment.assignmentType, "PERMANENT_PAINTER");
+    assert.equal(String(savedAssignment.painterIds[0]), String(painterId));
+    assert.equal(sourceChanged, false);
+  } finally {
+    User.find = originalUserFind;
+    User.findOne = originalUserFindOne;
+    PainterCRMAssignment.create = originalAssignmentCreate;
+    PainterProfile.findOneAndUpdate = originalSourceUpdate;
+  }
+});
+
+test("Completing an executive Painter task appends its completion to shared follow-up history", async () => {
+  const originalAssignmentFindOne = PainterCRMAssignment.findOne;
+  const originalFollowUpFindOne = PainterCRMFollowUp.findOne;
+  const originalFollowUpCreate = PainterCRMFollowUp.create;
+  const originalUserFindById = User.findById;
+  const originalProfileFindOne = PainterProfile.findOne;
+  const actorId = new mongoose.Types.ObjectId();
+  const painterId = new mongoose.Types.ObjectId();
+  const assignmentId = new mongoose.Types.ObjectId();
+  let savedFollowUp;
+  const assignment = {
+    _id: assignmentId,
+    assignmentType: "SPECIFIC_TASK",
+    assignedTo: actorId,
+    assignedBy: new mongoose.Types.ObjectId(),
+    painterIds: [painterId],
+    taskType: "Token scan support",
+    instructions: "Help with the scan",
+    status: "PENDING",
+    statusHistory: [],
+    save: async () => {},
+    populate: async function () { return this; },
+  };
+  PainterCRMAssignment.findOne = async () => assignment;
+  PainterCRMFollowUp.findOne = () => ({ select: async () => null });
+  PainterCRMFollowUp.create = async (data) => { savedFollowUp = data; };
+  User.findById = (id) => ({
+    select: async () => String(id) === String(painterId)
+      ? { _id: painterId, name: "Painter", userId: "P-1001", mobile: "9876543210" }
+      : { name: "Sales Executive", role: "SALES_EXECUTIVE" },
+  });
+  PainterProfile.findOne = () => ({
+    lean: async () => ({ registrationSource: { type: "STORE", referenceId: "store-123", name: "Central Store" } }),
+  });
+
+  try {
+    const res = response();
+    await painterCRMController.updatePainterCRMAssignmentStatus({
+      user: { role: "SALES_EXECUTIVE", userId: actorId },
+      params: { assignmentId: String(assignmentId) },
+      body: { status: "COMPLETED", completionNote: "Painter helped successfully" },
+    }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(assignment.status, "COMPLETED");
+    assert.equal(savedFollowUp.contactMethod, "TASK");
+    assert.equal(savedFollowUp.contactStatus, "TASK_COMPLETED");
+    assert.equal(savedFollowUp.channelName, "Central Store");
+    assert.equal(String(savedFollowUp.assignment), String(assignmentId));
+    assert.equal(savedFollowUp.response, "Painter helped successfully");
+  } finally {
+    PainterCRMAssignment.findOne = originalAssignmentFindOne;
+    PainterCRMFollowUp.findOne = originalFollowUpFindOne;
+    PainterCRMFollowUp.create = originalFollowUpCreate;
+    User.findById = originalUserFindById;
+    PainterProfile.findOne = originalProfileFindOne;
   }
 });
 

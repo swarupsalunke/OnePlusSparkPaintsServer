@@ -13,6 +13,8 @@ const PainterFeedback = require("../../models/painter/PainterFeedback");
 const PainterVoiceImage = require("../../models/painter/PainterVoiceImage");
 const PainterVoiceVideo = require("../../models/painter/PainterVoiceVideo");
 const PainterCRMFollowUp = require("../../models/painter/PainterCRMFollowUp");
+const PainterCRMAssignment = require("../../models/painter/PainterCRMAssignment");
+const Complaint = require("../../models/painter/Complaint");
 const StoreSparkClubTask = require("../../models/painter/StoreSparkClubTask");
 const StoreSparkClubDailyReport = require("../../models/painter/StoreSparkClubDailyReport");
 const {
@@ -38,6 +40,13 @@ const SOURCE_TYPES = [
   "FRANCHISE",
   "SALES_EXECUTIVE",
 ];
+const normalizeKycStatus = (status) => {
+  const normalized = String(status || "").toUpperCase();
+  if (normalized === "APPROVED" || normalized === "VERIFIED") return "VERIFIED";
+  if (normalized === "REJECTED") return "REJECTED";
+  if (normalized === "CORRECTION_REQUIRED") return normalized;
+  return "PENDING";
+};
 
 const getActorId = (req) => req.storeUser?._id || req.user?.userId;
 
@@ -63,6 +72,25 @@ const getVisiblePainterIds = async (req) => {
         painterUser: { $ne: null },
       }).select("painterUser").lean();
       painterIds.push(...registrations.map((registration) => String(registration.painterUser)));
+      const assignments = await PainterCRMAssignment.find({
+        assignedTo: getActorId(req),
+        status: { $ne: "CANCELLED" },
+      }).select("assignmentType painterIds channelType channelId").lean();
+      const assignedPainterIds = assignments
+        .filter((assignment) => assignment.assignmentType !== "CHANNEL")
+        .flatMap((assignment) => (assignment.painterIds || []).map(String));
+      const channelFilters = assignments
+        .filter((assignment) => assignment.assignmentType === "CHANNEL" && assignment.channelType && assignment.channelId)
+        .map((assignment) => ({
+          "registrationSource.type": assignment.channelType,
+          "registrationSource.referenceId": String(assignment.channelId),
+        }));
+      if (channelFilters.length) {
+        const channelProfiles = await PainterProfile.find({ $or: channelFilters })
+          .select("painterId").lean();
+        assignedPainterIds.push(...channelProfiles.map((profile) => String(profile.painterId)));
+      }
+      painterIds.push(...assignedPainterIds);
     }
     return [...new Set(painterIds)];
   }
@@ -70,8 +98,9 @@ const getVisiblePainterIds = async (req) => {
   if (["STORE_OWNER", "STORE_MANAGER", "MANAGER"].includes(role)) {
     const stores = await getAccessibleStores(req);
     const storeIds = stores.map((store) => String(store._id));
+    if (!storeIds.length) return [];
     const profiles = await PainterProfile.find({
-      "registrationSource.type": "STORE",
+      "registrationSource.type": { $in: ["STORE", "FRANCHISE"] },
       "registrationSource.referenceId": { $in: storeIds },
     }).select("painterId").lean();
     return profiles.map((profile) => profile.painterId);
@@ -278,6 +307,168 @@ const getPainterAccess = async (req, painterId) => {
   return visibleIds.some((id) => String(id) === String(painterId));
 };
 
+exports.getPainter360Profile = async (req, res) => {
+  const { painterId } = req.params;
+  try {
+    if (!(await getPainterAccess(req, painterId))) {
+      return res.status(403).json({ success: false, message: "You cannot access this Painter's profile" });
+    }
+
+    const [user, profile, wallet, transactions, followUps, feedback, images, videos, complaints, tiers] =
+      await Promise.all([
+        User.findOne({ _id: painterId, role: "PAINTER" })
+          .select("_id userId name mobile email city status kycStatus kycRemarks createdAt")
+          .lean(),
+        PainterProfile.findOne({ painterId }).lean(),
+        RewardWallet.findOne({ user: painterId, userType: "PAINTER" }).lean(),
+        RewardTransaction.find({ user: painterId, userType: "PAINTER" })
+          .sort({ createdAt: -1 })
+          .lean(),
+        PainterCRMFollowUp.find({ painter: painterId })
+          .populate("actor", "name userId role")
+          .sort({ createdAt: -1 })
+          .lean(),
+        PainterFeedback.find({ painter: painterId }).sort({ createdAt: -1 }).lean(),
+        PainterVoiceImage.find({ painter: painterId }).sort({ createdAt: -1 }).lean(),
+        PainterVoiceVideo.find({ painter: painterId }).sort({ createdAt: -1 }).lean(),
+        Complaint.find({ painterId }).sort({ submittedAt: -1 }).lean(),
+        getActivePainterTiers(),
+      ]);
+
+    if (!user) {
+      return res.status(404).json({ success: false, message: "Painter account not found" });
+    }
+
+    const [taskAssignments, executiveAssignments] = await Promise.all([
+      PainterCRMAssignment.find({
+        painterIds: painterId,
+        assignmentType: "SPECIFIC_TASK",
+      })
+        .populate("assignedTo", "name userId")
+        .populate("assignedBy", "name userId")
+        .populate("completedBy", "name userId")
+        .sort({ createdAt: -1 })
+        .lean(),
+      PainterCRMAssignment.find({
+        status: "ACTIVE",
+        assignmentType: { $in: ["PERMANENT_PAINTER", "CHANNEL"] },
+        $or: [
+          { painterIds: painterId },
+          {
+            assignmentType: "CHANNEL",
+            channelType: profile?.registrationSource?.type || "__NONE__",
+            channelId: profile?.registrationSource?.referenceId || "__NONE__",
+          },
+        ],
+      })
+        .populate("assignedTo", "name userId")
+        .sort({ createdAt: -1 })
+        .lean(),
+    ]);
+
+    const postedStatuses = new Set(["RELEASED", "COMPLETED"]);
+    const pendingStatuses = new Set(["PENDING", "APPROVED"]);
+    const confirmedScanStatuses = new Set(["RELEASED", "COMPLETED", "APPROVED"]);
+    const creditTypes = new Set(["ADD", "APPROVE", "RELEASE"]);
+    const cashTransactions = transactions.filter((item) => item.rewardType === "CASH");
+    const pointTransactions = transactions.filter((item) => item.rewardType === "POINTS");
+    const cashEarned = cashTransactions
+      .filter((item) => creditTypes.has(item.transactionType) && postedStatuses.has(item.status))
+      .reduce((total, item) => total + Number(item.cashAmount || 0), 0);
+    const cashPaid = cashTransactions
+      .filter((item) => item.transactionType === "DEDUCT" && postedStatuses.has(item.status))
+      .reduce((total, item) => total + Number(item.cashAmount || 0), 0);
+    const cashPending = cashTransactions
+      .filter((item) => creditTypes.has(item.transactionType) && pendingStatuses.has(item.status))
+      .reduce((total, item) => total + Number(item.cashAmount || 0), 0);
+    const pointsEarned = pointTransactions
+      .filter((item) => creditTypes.has(item.transactionType) && postedStatuses.has(item.status))
+      .reduce((total, item) => total + Number(item.points || 0), 0);
+    const { currentTier, nextTierTarget, pointsNeeded } = getPainterTierState(
+      tiers,
+      wallet?.currentPoints || 0
+    );
+    const latestCashScan = cashTransactions.find((item) =>
+      item.reference && item.transactionType === "ADD" && confirmedScanStatuses.has(item.status)
+    )?.createdAt || null;
+    const latestPointScan = pointTransactions.find((item) =>
+      item.reference && item.transactionType === "ADD" && confirmedScanStatuses.has(item.status)
+    )?.createdAt || null;
+    const now = new Date();
+    const startOfToday = new Date(now);
+    startOfToday.setHours(0, 0, 0, 0);
+    const followUpTasks = followUps.filter((item) => !item.assignment).map((item) => {
+      const dueDate = item.nextFollowUpDate || item.followUpDate;
+      const overdue = item.status === "PENDING" && dueDate && new Date(dueDate) < startOfToday;
+      return { ...item, recordType: "FOLLOW_UP", taskStatus: overdue ? "OVERDUE" : item.status };
+    });
+    const assignedTasks = taskAssignments.map((item) => {
+      const overdue = item.status !== "COMPLETED" && item.dueDate && new Date(item.dueDate) < startOfToday;
+      return {
+        ...item,
+        recordType: "ASSIGNMENT",
+        taskStatus: overdue ? "OVERDUE" : item.status,
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      profile: {
+        id: user._id,
+        userId: user.userId,
+        name: user.name,
+        mobile: user.mobile,
+        email: user.email,
+        registrationDate: profile?.joinedAt || user.createdAt,
+        channel: profile?.registrationSource || { type: "UNKNOWN", name: "" },
+        kycStatus: normalizeKycStatus(user.kycStatus || profile?.kycStatus),
+        kycRemarks: user.kycRemarks || "",
+      },
+      salesExecutiveAssignments: executiveAssignments,
+      cashToken: {
+        total: new Set(cashTransactions
+          .filter((item) => item.transactionType === "ADD" && item.reference && confirmedScanStatuses.has(item.status))
+          .map((item) => item.reference)).size,
+        cashPoints: cashEarned,
+        latestScanDate: latestCashScan,
+        history: cashTransactions,
+      },
+      cashback: {
+        earned: cashEarned,
+        paid: cashPaid,
+        pending: cashPending,
+        history: cashTransactions,
+      },
+      loyalty: {
+        totalPoints: Number(wallet?.currentPoints || 0),
+        pointsEarned,
+        latestPointScanDate: latestPointScan,
+        scanDays: latestPointScan
+          ? Math.max(0, Math.floor((now.getTime() - new Date(latestPointScan).getTime()) / 86400000))
+          : null,
+        history: pointTransactions,
+      },
+      tier: {
+        current: currentTier?.tierName || "-",
+        nextTarget: nextTierTarget,
+        pointsNeeded,
+        rewards: transactions.filter((item) => item.status === "RELEASED" || item.status === "COMPLETED"),
+      },
+      followUps,
+      tasks: [...assignedTasks, ...followUpTasks],
+      feedback: [
+        ...feedback.map((item) => ({ ...item, submissionType: "Feedback" })),
+        ...images.map((item) => ({ ...item, submissionType: "Images" })),
+        ...videos.map((item) => ({ ...item, submissionType: "Video" })),
+      ].sort((left, right) => new Date(right.createdAt) - new Date(left.createdAt)),
+      complaints,
+    });
+  } catch (error) {
+    console.error("Get Painter 360 profile error:", error);
+    return res.status(500).json({ success: false, message: "Failed to fetch Painter 360 profile" });
+  }
+};
+
 exports.getPainterCRMOptions = async (_req, res) => {
   try {
     const [stores, franchiseStores, dealers, salesExecutives] = await Promise.all([
@@ -303,6 +494,233 @@ exports.getPainterCRMOptions = async (_req, res) => {
   } catch (error) {
     console.error("Get Painter CRM options error:", error);
     return res.status(500).json({ success: false, message: "Failed to fetch Painter CRM options" });
+  }
+};
+
+exports.getPainterCRMAssignments = async (_req, res) => {
+  try {
+    const assignments = await PainterCRMAssignment.find({})
+      .populate("assignedTo", "name userId")
+      .populate("assignedBy", "name userId")
+      .populate("painterIds", "name userId mobile")
+      .populate("completedBy", "name userId")
+      .sort({ createdAt: -1 })
+      .lean();
+    return res.status(200).json({ success: true, assignments });
+  } catch (error) {
+    console.error("Get Painter CRM assignments error:", error);
+    return res.status(500).json({ success: false, message: "Failed to fetch Painter assignments" });
+  }
+};
+
+exports.createPainterCRMAssignment = async (req, res) => {
+  const {
+    assignmentType,
+    assignedTo,
+    painterIds = [],
+    painterId,
+    channelType,
+    channelId,
+    taskType,
+    priority = "NORMAL",
+    dueDate,
+    instructions = "",
+  } = req.body || {};
+  try {
+    if (!["PERMANENT_PAINTER", "CHANNEL", "SPECIFIC_TASK"].includes(assignmentType)) {
+      return res.status(400).json({ success: false, message: "Select a valid assignment type" });
+    }
+    if (!mongoose.isValidObjectId(assignedTo)) {
+      return res.status(400).json({ success: false, message: "Select a Sales Executive" });
+    }
+    if (!["NORMAL", "HIGH", "URGENT"].includes(priority)) {
+      return res.status(400).json({ success: false, message: "Select a valid priority" });
+    }
+    if (String(instructions).length > 2000) {
+      return res.status(400).json({ success: false, message: "Instructions must be 2000 characters or fewer" });
+    }
+    const executive = await User.findOne({
+      _id: assignedTo,
+      role: "SALES_EXECUTIVE",
+      status: "ACTIVE",
+    }).select("_id");
+    if (!executive) {
+      return res.status(404).json({ success: false, message: "Active Sales Executive not found" });
+    }
+
+    const assignmentData = {
+      assignmentType,
+      assignedTo: executive._id,
+      assignedBy: getActorId(req),
+      instructions: String(instructions).trim(),
+      priority,
+      status: assignmentType === "SPECIFIC_TASK" ? "PENDING" : "ACTIVE",
+    };
+    if (assignmentType === "PERMANENT_PAINTER" || assignmentType === "SPECIFIC_TASK") {
+      const selectedPainterIds = assignmentType === "SPECIFIC_TASK" ? [painterId] : painterIds;
+      if (!Array.isArray(selectedPainterIds) || !selectedPainterIds.length ||
+          selectedPainterIds.some((id) => !mongoose.isValidObjectId(id))) {
+        return res.status(400).json({
+          success: false,
+          message: assignmentType === "SPECIFIC_TASK" ? "Select a Painter for this task" : "Select at least one Painter",
+        });
+      }
+      if (assignmentType === "SPECIFIC_TASK" && !String(taskType || "").trim()) {
+        return res.status(400).json({ success: false, message: "Enter the specific task purpose" });
+      }
+      if (assignmentType === "SPECIFIC_TASK" && (!dueDate || Number.isNaN(Date.parse(dueDate)))) {
+        return res.status(400).json({ success: false, message: "Enter a valid task due date" });
+      }
+      const uniqueIds = [...new Set(selectedPainterIds.map(String))];
+      const validPainters = await User.find({
+        _id: { $in: uniqueIds },
+        role: "PAINTER",
+      }).distinct("_id");
+      if (validPainters.length !== uniqueIds.length) {
+        return res.status(400).json({ success: false, message: "One or more selected Painters are invalid" });
+      }
+      assignmentData.painterIds = uniqueIds;
+      if (assignmentType === "SPECIFIC_TASK") {
+        assignmentData.taskType = String(taskType).trim();
+        assignmentData.dueDate = new Date(dueDate);
+      }
+    } else {
+      if (!["STORE", "DEALER", "FRANCHISE"].includes(channelType) || !mongoose.isValidObjectId(channelId)) {
+        return res.status(400).json({ success: false, message: "Select a valid Store, Dealer or Franchise" });
+      }
+      let channel;
+      if (channelType === "DEALER") {
+        channel = await User.findOne({ _id: channelId, role: "DEALER", status: "ACTIVE" })
+          .select("name userId").lean();
+        assignmentData.channelName = channel ? `${channel.name} (${channel.userId})` : "";
+      } else {
+        channel = await Store.findOne({
+          _id: channelId,
+          isDraft: { $ne: true },
+          ...(channelType === "FRANCHISE" ? { ownershipType: "FRANCHISE_OWNED" } : {}),
+        }).select("storeName storeCode").lean();
+        assignmentData.channelName = channel ? `${channel.storeName} (${channel.storeCode})` : "";
+      }
+      if (!channel) return res.status(404).json({ success: false, message: `${channelType} channel not found` });
+      assignmentData.channelType = channelType;
+      assignmentData.channelId = String(channelId);
+    }
+
+    assignmentData.statusHistory = [{
+      status: assignmentData.status,
+      changedBy: getActorId(req),
+      changedAt: new Date(),
+      note: "Assignment created",
+    }];
+    const assignment = await PainterCRMAssignment.create(assignmentData);
+    await assignment.populate([
+      { path: "assignedTo", select: "name userId" },
+      { path: "assignedBy", select: "name userId" },
+      { path: "painterIds", select: "name userId mobile" },
+    ]);
+    return res.status(201).json({ success: true, assignment });
+  } catch (error) {
+    console.error("Create Painter CRM assignment error:", error);
+    if (error.name === "ValidationError") {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+    return res.status(500).json({ success: false, message: "Failed to create Painter assignment" });
+  }
+};
+
+exports.updatePainterCRMAssignmentStatus = async (req, res) => {
+  const { assignmentId } = req.params;
+  const { status, completionNote = "" } = req.body || {};
+  if (!["PENDING", "IN_PROGRESS", "COMPLETED"].includes(status)) {
+    return res.status(400).json({ success: false, message: "Invalid task status" });
+  }
+  if (String(completionNote).length > 2000) {
+    return res.status(400).json({ success: false, message: "Completion note must be 2000 characters or fewer" });
+  }
+  try {
+    if (!mongoose.isValidObjectId(assignmentId)) {
+      return res.status(400).json({ success: false, message: "Invalid assignment ID" });
+    }
+    const assignment = await PainterCRMAssignment.findOne({
+      _id: assignmentId,
+      assignmentType: "SPECIFIC_TASK",
+    });
+    if (!assignment) return res.status(404).json({ success: false, message: "Painter task not found" });
+    const actorId = getActorId(req);
+    const role = req.storeUser?.role || req.user?.role;
+    if (!ADMIN_ROLES.includes(role) &&
+        (role !== "SALES_EXECUTIVE" || String(assignment.assignedTo) !== String(actorId))) {
+      return res.status(403).json({ success: false, message: "Only the assigned Sales Executive can update this task" });
+    }
+
+    const changedAt = new Date();
+    assignment.status = status;
+    assignment.statusHistory.push({
+      status,
+      changedBy: actorId,
+      changedAt,
+      note: String(completionNote).trim(),
+    });
+    if (status === "COMPLETED") {
+      assignment.completedBy = actorId;
+      assignment.completedAt = changedAt;
+      assignment.completionNote = String(completionNote).trim();
+    } else {
+      assignment.completedBy = null;
+      assignment.completedAt = null;
+      assignment.completionNote = "";
+    }
+    await assignment.save();
+
+    if (status === "COMPLETED" && assignment.painterIds.length) {
+      const existingCompletion = await PainterCRMFollowUp.findOne({ assignment: assignment._id }).select("_id");
+      if (!existingCompletion) {
+        const [painter, profile, actor] = await Promise.all([
+          User.findById(assignment.painterIds[0]).select("_id name userId mobile"),
+          PainterProfile.findOne({ painterId: assignment.painterIds[0] }).lean(),
+          User.findById(actorId).select("name role"),
+        ]);
+        if (!painter || !actor) {
+          return res.status(500).json({ success: false, message: "Task completed, but its shared history could not be recorded" });
+        }
+        await PainterCRMFollowUp.create({
+          painter: painter._id,
+          actor: actorId,
+          actorName: actor.name || "",
+          actorRole: role === "DIRECTOR" || role === "SUPER_ADMIN" ? "COMPANY_ADMIN" : role,
+          sourceType: role === "DIRECTOR" || role === "SUPER_ADMIN" ? "COMPANY_ADMIN" : role,
+          painterName: painter.name || "",
+          painterUserId: painter.userId || "",
+          painterMobile: painter.mobile || "",
+          channelType: profile?.registrationSource?.type || "",
+          channelId: profile?.registrationSource?.referenceId || "",
+          channelName: profile?.registrationSource?.name || "",
+          purpose: assignment.taskType,
+          contactMethod: "TASK",
+          contactStatus: "TASK_COMPLETED",
+          note: assignment.instructions || `Completed task: ${assignment.taskType}`,
+          response: assignment.completionNote || "Assigned task completed.",
+          nextAction: "Task completed",
+          followUpDate: changedAt,
+          status: "COMPLETED",
+          assignment: assignment._id,
+        });
+      }
+    }
+
+    await assignment.populate([
+      { path: "assignedTo", select: "name userId" },
+      { path: "assignedBy", select: "name userId" },
+      { path: "completedBy", select: "name userId" },
+      { path: "painterIds", select: "name userId mobile" },
+    ]);
+    return res.status(200).json({ success: true, assignment });
+  } catch (error) {
+    console.error("Update Painter CRM task status error:", error);
+    if (error.name === "ValidationError") {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+    return res.status(500).json({ success: false, message: "Failed to update Painter task" });
   }
 };
 
@@ -387,7 +805,13 @@ exports.getPainterCRM = async (req, res) => {
             status: { $in: ["COMPLETED", "RELEASED", "APPROVED"] },
           },
         },
-        { $group: { _id: "$user", references: { $addToSet: "$reference" } } },
+        {
+          $group: {
+            _id: "$user",
+            references: { $addToSet: "$reference" },
+            lastScanAt: { $max: "$createdAt" },
+          },
+        },
       ]),
       RewardTransaction.aggregate([
         {
@@ -511,12 +935,7 @@ exports.getPainterCRM = async (req, res) => {
         Number(voiceVideosByPainter.get(id)?.count || 0);
       const points = Number(wallet?.currentPoints || 0);
       const tier = getPainterTierState(tiers, points).currentTier;
-      const rawKycStatus = String(user.kycStatus || profile?.kycStatus || "").toUpperCase();
-      const kycStatus = rawKycStatus === "VERIFIED" || rawKycStatus === "APPROVED"
-        ? "VERIFIED"
-        : rawKycStatus === "REJECTED"
-          ? "REJECTED"
-          : "PENDING";
+      const kycStatus = normalizeKycStatus(user.kycStatus || profile?.kycStatus);
       return {
         ...user,
         registrationSource: profile?.registrationSource || { type: "UNKNOWN", name: "" },
@@ -528,6 +947,7 @@ exports.getPainterCRM = async (req, res) => {
             pointsTransactionReferences.filter(Boolean).length
           ),
           cashTokenScans: (cashTransaction?.references || []).filter(Boolean).length,
+          lastPointScanAt: pointByPainter.get(id)?.lastScanAt || null,
           validScans:
             Number(scansByPainter.get(id)?.count || 0) +
             Number(barcodeByPainter.get(id)?.count || 0) +
@@ -676,9 +1096,32 @@ exports.getPainterFollowUps = async (req, res) => {
 
 exports.createPainterFollowUp = async (req, res) => {
   const { painterId } = req.params;
-  const { note, followUpDate, nextFollowUpDate } = req.body || {};
-  if (!String(note || "").trim() || !followUpDate || Number.isNaN(Date.parse(followUpDate))) {
-    return res.status(400).json({ success: false, message: "A note and valid follow-up date are required" });
+  const {
+    purpose,
+    contactMethod,
+    contactStatus,
+    note,
+    response,
+    nextAction,
+    status,
+    nextFollowUpDate,
+  } = req.body || {};
+  if (!String(purpose || "").trim() ||
+      !String(contactMethod || "").trim() ||
+      !String(contactStatus || "").trim() ||
+      !String(note || "").trim() ||
+      !String(response || "").trim() ||
+      !String(nextAction || "").trim()) {
+    return res.status(400).json({
+      success: false,
+      message: "Purpose, contact method, contact status, Painter response, comment and next action are required",
+    });
+  }
+  if (!["PENDING", "COMPLETED"].includes(status)) {
+    return res.status(400).json({ success: false, message: "Invalid follow-up status" });
+  }
+  if (status === "PENDING" && !nextFollowUpDate) {
+    return res.status(400).json({ success: false, message: "A next follow-up date is required for pending follow-ups" });
   }
   if (nextFollowUpDate && Number.isNaN(Date.parse(nextFollowUpDate))) {
     return res.status(400).json({ success: false, message: "Enter a valid next follow-up date" });
@@ -689,19 +1132,39 @@ exports.createPainterFollowUp = async (req, res) => {
     }
     const role = req.storeUser?.role || req.user.role;
     const actorRole = role === "MANAGER" ? "STORE_MANAGER" : role;
+    const [painter, profile, actor] = await Promise.all([
+      User.findOne({ _id: painterId, role: "PAINTER" }).select("_id name userId mobile"),
+      PainterProfile.findOne({ painterId }).lean(),
+      User.findById(getActorId(req)).select("name"),
+    ]);
+    if (!painter || !actor) {
+      return res.status(404).json({ success: false, message: "Painter or follow-up user not found" });
+    }
     const followUp = await PainterCRMFollowUp.create({
       painter: painterId,
       actor: getActorId(req),
+      actorName: actor.name || "",
       actorRole,
       sourceType: role === "DIRECTOR" || role === "SUPER_ADMIN"
         ? "COMPANY_ADMIN"
         : role === "STORE_OWNER" || role === "STORE_MANAGER" || role === "MANAGER"
           ? "STORE"
           : role,
+      painterName: painter.name || "",
+      painterUserId: painter.userId || "",
+      painterMobile: painter.mobile || "",
+      channelType: profile?.registrationSource?.type || "",
+      channelId: profile?.registrationSource?.referenceId || "",
+      channelName: profile?.registrationSource?.name || "",
+      purpose: String(purpose).trim(),
+      contactMethod: String(contactMethod).trim(),
+      contactStatus: String(contactStatus).trim(),
       note: String(note).trim(),
-      followUpDate: new Date(followUpDate),
+      response: String(response).trim(),
+      nextAction: String(nextAction).trim(),
+      followUpDate: new Date(),
       nextFollowUpDate: nextFollowUpDate ? new Date(nextFollowUpDate) : null,
-      status: nextFollowUpDate ? "PENDING" : "COMPLETED",
+      status,
     });
     await followUp.populate("actor", "name userId role");
     return res.status(201).json({ success: true, followUp });
@@ -770,12 +1233,60 @@ exports.getStoreSparkClubTasks = async (req, res) => {
   try {
     const filter = await getScopedStoreFilter(req, res);
     if (!filter) return;
-    const tasks = await StoreSparkClubTask.find(filter)
+    const storeTasks = await StoreSparkClubTask.find(filter)
       .populate("storeId", "storeCode storeName ownershipType")
       .populate("assignedBy", "name userId")
       .populate("completedBy", "name userId")
       .sort({ status: 1, dueDate: 1, createdAt: -1 })
       .lean();
+    const scopedStoreIds = filter.storeId
+      ? [String(filter.storeId)]
+      : await getSparkClubStoreScope(req);
+    const stores = await Store.find({
+      isDraft: { $ne: true },
+      ...(scopedStoreIds ? { _id: { $in: scopedStoreIds } } : {}),
+    }).select("_id storeCode storeName ownershipType").lean();
+    const storeById = new Map(stores.map((store) => [String(store._id), store]));
+    const profiles = stores.length
+      ? await PainterProfile.find({
+        "registrationSource.type": { $in: ["STORE", "FRANCHISE"] },
+        "registrationSource.referenceId": { $in: stores.map((store) => String(store._id)) },
+      }).select("painterId registrationSource").lean()
+      : [];
+    const painterIds = profiles.map((profile) => profile.painterId);
+    const executiveTasks = painterIds.length
+      ? await PainterCRMAssignment.find({
+        assignmentType: "SPECIFIC_TASK",
+        painterIds: { $in: painterIds },
+      })
+        .populate("assignedTo", "name userId")
+        .populate("assignedBy", "name userId")
+        .populate("completedBy", "name userId")
+        .populate("painterIds", "name userId mobile")
+        .sort({ status: 1, dueDate: 1, createdAt: -1 })
+        .lean()
+      : [];
+    const profileByPainterId = new Map(profiles.map((profile) => [String(profile.painterId), profile]));
+    const sharedExecutiveTasks = executiveTasks.map((task) => {
+      const painter = task.painterIds?.[0];
+      const profile = painter && profileByPainterId.get(String(painter._id));
+      const storeId = profile?.registrationSource?.referenceId;
+      return {
+        ...task,
+        title: task.taskType,
+        description: [
+          `Painter: ${painter?.name || "Painter"} · ${painter?.userId || ""} · ${painter?.mobile || ""}`,
+          task.instructions,
+        ].filter(Boolean).join("\n"),
+        storeId: storeById.get(String(storeId)) || null,
+        isPainterExecutiveTask: true,
+      };
+    });
+    const tasks = [...storeTasks, ...sharedExecutiveTasks]
+      .sort((left, right) => {
+        if (left.status !== right.status) return left.status === "PENDING" ? -1 : 1;
+        return new Date(left.dueDate || 0) - new Date(right.dueDate || 0);
+      });
     return res.status(200).json({ success: true, tasks });
   } catch (error) {
     console.error("Get Store Spark Club tasks error:", error);

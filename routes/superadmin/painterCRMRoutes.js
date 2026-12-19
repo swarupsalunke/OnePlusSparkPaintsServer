@@ -10,7 +10,11 @@ const registrationUpload = require("../../middleware/registrationUpload");
 const { requireApprovedDealer } = require("../../middleware/dealerKycAccessMiddleware");
 const {
   getPainterCRM,
+  getPainter360Profile,
   getPainterCRMOptions,
+  getPainterCRMAssignments,
+  createPainterCRMAssignment,
+  updatePainterCRMAssignmentStatus,
   updatePainterSource,
   getPainterFollowUps,
   createPainterFollowUp,
@@ -31,7 +35,11 @@ const {
 
 router.use(authMiddleware, requireApprovedDealer, loadStoreAccessUser);
 router.get("/", roleMiddleware(...CRM_ROLES), getPainterCRM);
+router.get("/:painterId/360", roleMiddleware(...CRM_ROLES), getPainter360Profile);
 router.get("/sources", roleMiddleware(...ADMIN_ROLES), getPainterCRMOptions);
+router.get("/assignments", roleMiddleware(...ADMIN_ROLES), getPainterCRMAssignments);
+router.post("/assignments", roleMiddleware(...ADMIN_ROLES), createPainterCRMAssignment);
+router.patch("/assignments/:assignmentId/status", roleMiddleware(...CRM_ROLES), updatePainterCRMAssignmentStatus);
 router.get("/store-context", roleMiddleware(...SPARK_CLUB_ROLES), getStoreSparkClubContext);
 router.get("/registrations", roleMiddleware(...SPARK_CLUB_ROLES), getStorePainterRegistrations);
 router.post(

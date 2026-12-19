@@ -67,6 +67,7 @@ test("creation assigns the authenticated owner and validates schedules and input
     assert.equal(res.body.followUp.customerName, "Customer");
     for (const changes of [
       { customerName: "  " }, { customerType: "Invalid" }, { reason: "Invalid" },
+      { customerType: "Painter" },
       { followUpDate: "2026-02-29" }, { followUpTime: "24:00" }, { notes: {} },
       { status: "Rescheduled" }, { status: "Rescheduled", nextFollowUpDate: "2026-02-28" },
       { status: "Rescheduled", nextFollowUpDate: "2026-02-30" },
@@ -139,6 +140,38 @@ test("list, detail, updates and deletion are scoped to the authenticated executi
     assert.equal(badId.code, 400);
   } finally {
     FollowUp.find = originalFind; FollowUp.findOne = originalFindOne; User.findById = originalUser;
+  }
+});
+
+test("legacy Painter follow-ups remain readable but cannot be edited or deleted", async () => {
+  const originalFindOne = FollowUp.findOne;
+  const executive = id();
+  const record = {
+    ...valid,
+    _id: id(),
+    customerType: "Painter",
+    salesExecutiveId: executive,
+    save: async () => assert.fail("Legacy Painter follow-up should not be edited"),
+    deleteOne: async () => assert.fail("Legacy Painter follow-up should not be deleted"),
+  };
+  try {
+    FollowUp.findOne = async () => record;
+    const detail = response();
+    await controller.getFollowUpById({ user: { userId: executive }, params: { id: record._id } }, detail);
+    assert.equal(detail.code, 200);
+    assert.equal(detail.body.followUp.customerType, "Painter");
+
+    for (const fn of [controller.updateFollowUpStatus, controller.deleteFollowUp]) {
+      const res = response();
+      await fn({
+        user: { userId: executive },
+        params: { id: record._id },
+        body: { status: "Completed" },
+      }, res);
+      assert.equal(res.code, 400);
+    }
+  } finally {
+    FollowUp.findOne = originalFindOne;
   }
 });
 
