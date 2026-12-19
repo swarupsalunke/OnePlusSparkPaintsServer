@@ -4,11 +4,25 @@ const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
 const User = require("../models/superadmin/User");
 const PainterProfile = require("../models/painter/PainterProfile");
+const PainterAddressDetails = require("../models/painter/PainterAddressDetails");
+const PainterScan = require("../models/painter/PainterScan");
+const PainterBarcodeScan = require("../models/painter/PainterBarcodeScan");
+const QRScanHistory = require("../models/superadmin/QRScanHistory");
+const RewardWallet = require("../models/superadmin/RewardWallet");
+const RewardTransaction = require("../models/superadmin/RewardTransaction");
+const PainterFeedback = require("../models/painter/PainterFeedback");
+const PainterVoiceImage = require("../models/painter/PainterVoiceImage");
+const PainterVoiceVideo = require("../models/painter/PainterVoiceVideo");
+const PainterCRMFollowUp = require("../models/painter/PainterCRMFollowUp");
+const LoyaltyTier = require("../models/superadmin/loyaltyTierModel");
 const painterController = require("../controllers/painter/painterProfileController");
+const painterEditController = require("../controllers/painter/painterEditProfileController");
+const painterCRMController = require("../controllers/superadmin/painterCRMController");
 const dealerController = require("../controllers/dealer/dealerProfileController");
 const dealerKycAccess = require("../middleware/dealerKycAccessMiddleware");
 const authController = require("../controllers/superadmin/authController");
 const userController = require("../controllers/superadmin/userController");
+const DealerProfile = require("../models/dealer/DealerProfile");
 
 const response = () => ({
   statusCode: 200,
@@ -23,9 +37,72 @@ const response = () => ({
   },
 });
 
+test("Painter CRM uses the account KYC status when the profile status is stale", async () => {
+  const originalMethods = [
+    [User, "find"],
+    [PainterProfile, "find"],
+    [RewardWallet, "find"],
+    [PainterScan, "aggregate"],
+    [PainterBarcodeScan, "aggregate"],
+    [QRScanHistory, "aggregate"],
+    [RewardTransaction, "aggregate"],
+    [PainterFeedback, "aggregate"],
+    [PainterVoiceImage, "aggregate"],
+    [PainterVoiceVideo, "aggregate"],
+    [PainterCRMFollowUp, "aggregate"],
+    [LoyaltyTier, "find"],
+  ].map(([model, method]) => [model, method, model[method]]);
+  const painterId = new mongoose.Types.ObjectId();
+  const painter = {
+    _id: painterId,
+    userId: "P-1001",
+    name: "Painter",
+    mobile: "9876543210",
+    status: "ACTIVE",
+    kycStatus: "APPROVED",
+    createdAt: new Date(),
+  };
+  const query = (value) => ({
+    select() { return this; },
+    sort() { return this; },
+    lean: async () => value,
+  });
+  User.find = () => query([painter]);
+  PainterProfile.find = () => query([{
+    painterId,
+    kycStatus: "Pending",
+    registrationSource: { type: "DEALER", name: "Dealer" },
+  }]);
+  RewardWallet.find = () => query([]);
+  [
+    PainterScan,
+    PainterBarcodeScan,
+    QRScanHistory,
+    RewardTransaction,
+    PainterFeedback,
+    PainterVoiceImage,
+    PainterVoiceVideo,
+    PainterCRMFollowUp,
+  ].forEach((model) => { model.aggregate = async () => []; });
+  LoyaltyTier.find = () => query([]);
+
+  try {
+    const res = response();
+    await painterCRMController.getPainterCRM({
+      user: { role: "SUPER_ADMIN", userId: new mongoose.Types.ObjectId() },
+    }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.painters[0].kycStatus, "VERIFIED");
+  } finally {
+    originalMethods.forEach(([model, method, original]) => { model[method] = original; });
+  }
+});
+
 test("Painter KYC submission uses the authenticated Painter and does not change login status", async () => {
   const originalUserFindOne = User.findOne;
   const originalProfileFindOne = PainterProfile.findOne;
+  const originalAddressFindOneAndUpdate = PainterAddressDetails.findOneAndUpdate;
   const painterId = new mongoose.Types.ObjectId();
   const otherPainterId = new mongoose.Types.ObjectId();
   let userFilter;
@@ -60,8 +137,12 @@ test("Painter KYC submission uses the authenticated Painter and does not change 
       body: {
         painterId: String(otherPainterId),
         aadhaarNumber: "123456789012",
+        accountHolder: "Painter Name",
+        bankName: "HDFC Bank",
         bankAccountNumber: "1234567890",
         ifscCode: "HDFC0001234",
+        gstNumber: "27ABCDE1234F1Z5",
+        shopActLicenceNumber: "SHOP-123",
       },
       files: {
         aadhaar: [{ path: "aadhaar-file" }],
@@ -74,16 +155,128 @@ test("Painter KYC submission uses the authenticated Painter and does not change 
     assert.deepEqual(userFilter, { _id: painterId, role: "PAINTER" });
     assert.deepEqual(profileFilter, { painterId });
     assert.equal(user.kycStatus, "PENDING");
+    assert.equal(user.kyc.gstNumber, "27ABCDE1234F1Z5");
+    assert.equal(user.kyc.shopActLicenceNumber, "SHOP-123");
     assert.equal(user.status, "ACTIVE");
     assert.equal(userSaved, true);
     assert.equal(profileSaved, true);
   } finally {
     User.findOne = originalUserFindOne;
     PainterProfile.findOne = originalProfileFindOne;
+    PainterAddressDetails.findOneAndUpdate = originalAddressFindOneAndUpdate;
   }
 });
 
-test("Dealer KYC requires all Admin-reviewable documents before submission", async () => {
+test("Painter profile save updates account email and mobile with profile details", async () => {
+  const originalUserFindOne = User.findOne;
+  const originalProfileFindOne = PainterProfile.findOne;
+  const originalAddressFindOneAndUpdate = PainterAddressDetails.findOneAndUpdate;
+  const painterId = new mongoose.Types.ObjectId();
+  let userSaved = false;
+  let profileSaved = false;
+  const user = { save: async () => { userSaved = true; } };
+  const profile = { save: async () => { profileSaved = true; } };
+  User.findOne = (filter) => filter.$or
+    ? { select: async () => null }
+    : Promise.resolve(user);
+  PainterProfile.findOne = async () => profile;
+  let savedAddress;
+  PainterAddressDetails.findOneAndUpdate = async (filter, update) => {
+    savedAddress = { filter, update };
+    return {};
+  };
+
+  try {
+    const res = response();
+    await painterEditController.editPainterProfile({
+      user: { userId: painterId },
+      body: {
+        name: "Painter Updated",
+        mobile: "9876543210",
+        email: "UPDATED@EXAMPLE.COM",
+        address: "12 Main Road",
+        city: "Pune",
+        district: "Pune",
+        state: "Maharashtra",
+        pinCode: "411001",
+        serviceableArea: "West Pune",
+      },
+    }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(user.name, "Painter Updated");
+    assert.equal(user.mobile, "9876543210");
+    assert.equal(user.email, "updated@example.com");
+    assert.equal(user.city, "Pune");
+    assert.equal(user.address, "12 Main Road");
+    assert.equal(user.district, "Pune");
+    assert.equal(user.state, "Maharashtra");
+    assert.equal(user.pinCode, "411001");
+    assert.equal(profile.name, "Painter Updated");
+    assert.equal(profile.email, "updated@example.com");
+    assert.equal(profile.city, "Pune");
+    assert.equal(profile.serviceableArea, "West Pune");
+    assert.equal(savedAddress.filter.painterId, painterId);
+    assert.equal(savedAddress.update.$set.address, "12 Main Road");
+    assert.equal(savedAddress.update.$set.pinCode, "411001");
+    assert.equal(userSaved, true);
+    assert.equal(profileSaved, true);
+  } finally {
+    User.findOne = originalUserFindOne;
+    PainterProfile.findOne = originalProfileFindOne;
+    PainterAddressDetails.findOneAndUpdate = originalAddressFindOneAndUpdate;
+  }
+});
+
+test("Dealer profile save updates account contact details and preserves one bank-details form", async () => {
+  const originalUserFindOne = User.findOne;
+  const originalProfileFindOneAndUpdate = DealerProfile.findOneAndUpdate;
+  const dealerId = new mongoose.Types.ObjectId();
+  let dealerSaved = false;
+  let profileUpdate;
+  const dealer = { save: async () => { dealerSaved = true; } };
+  User.findOne = (filter) => filter.$or
+    ? { select: async () => null }
+    : Promise.resolve(dealer);
+  DealerProfile.findOneAndUpdate = async (filter, update) => {
+    profileUpdate = update;
+    return { dealer: dealerId };
+  };
+
+  try {
+    const res = response();
+    await dealerController.createOrUpdateDealerProfile({
+      user: { userId: dealerId },
+      body: {
+        dealerName: "Dealer Owner",
+        businessName: "Spark Traders",
+        mobileNumber: "9876543210",
+        email: "DEALER@EXAMPLE.COM",
+        businessAddress: "1 Market Road",
+        city: "Pune",
+        district: "Pune",
+        state: "Maharashtra",
+        pinCode: "411001",
+        bankName: "HDFC Bank",
+        accountHolder: "Dealer Owner",
+      },
+    }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(dealer.name, "Dealer Owner");
+    assert.equal(dealer.email, "dealer@example.com");
+    assert.equal(dealer.mobile, "9876543210");
+    assert.equal(dealerSaved, true);
+    assert.equal(profileUpdate.$set["bankDetails.bankName"], "HDFC Bank");
+    assert.equal(profileUpdate.$set.gstNumber, undefined);
+    assert.equal(profileUpdate.$set.panNumber, undefined);
+  } finally {
+    User.findOne = originalUserFindOne;
+    DealerProfile.findOneAndUpdate = originalProfileFindOneAndUpdate;
+  }
+});
+
+test("Dealer KYC allows missing PAN and GST details but requires its mandatory documents", async () => {
   const originalUserFindOne = User.findOne;
   const dealerId = new mongoose.Types.ObjectId();
   let saved = false;
@@ -96,8 +289,6 @@ test("Dealer KYC requires all Admin-reviewable documents before submission", asy
   User.findOne = async () => dealer;
   const files = {
     aadhaar: [{ path: "aadhaar-file" }],
-    panCard: [{ path: "pan-file" }],
-    gstCertificate: [{ path: "gst-file" }],
     shopPhotograph: [{ path: "shop-file" }],
     cancelledCheque: [{ path: "cheque-file" }],
   };
@@ -108,7 +299,6 @@ test("Dealer KYC requires all Admin-reviewable documents before submission", asy
       user: { userId: dealerId },
       body: {
         aadhaarNumber: "123456789012",
-        panNumber: "ABCDE1234F",
         bankAccountNumber: "1234567890",
         ifscCode: "HDFC0001234",
       },
@@ -125,7 +315,6 @@ test("Dealer KYC requires all Admin-reviewable documents before submission", asy
       user: { userId: dealerId },
       body: {
         aadhaarNumber: "123456789012",
-        panNumber: "ABCDE1234F",
         bankAccountNumber: "1234567890",
         ifscCode: "HDFC0001234",
       },

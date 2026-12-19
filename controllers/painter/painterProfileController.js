@@ -1,5 +1,7 @@
 const PainterProfile = require("../../models/painter/PainterProfile");
 const User = require("../../models/superadmin/User");
+const PainterAddressDetails = require("../../models/painter/PainterAddressDetails");
+const PainterBankDetails = require("../../models/painter/PainterBankDetails");
 const RewardWallet = require("../../models/superadmin/RewardWallet");
 const {
   getActivePainterTiers,
@@ -22,14 +24,16 @@ const getMyProfile = async (req, res) => {
     }
 
     const user = await User.findById(painterId)
-      .select("status kycStatus kyc.aadhaarNumber kyc.aadhaarImage kyc.profilePhoto kyc.panNumber kyc.panImage kyc.bankPassbook kyc.cancelledChequeImage kyc.bankAccountNumber kyc.ifscCode")
+      .select("name email mobile address addressLine1 city district state pinCode profilePicture status kycStatus kyc.aadhaarNumber kyc.aadhaarImage kyc.profilePhoto kyc.panNumber kyc.panImage kyc.bankPassbook kyc.cancelledChequeImage kyc.bankAccountNumber kyc.accountHolder kyc.bankName kyc.gstNumber kyc.shopActLicenceNumber kyc.ifscCode")
       .lean();
-    const [wallet, tiers] = await Promise.all([
+    const [wallet, tiers, addressDetails, bankDetails] = await Promise.all([
       RewardWallet.findOne({
         user: painterId,
         userType: "PAINTER",
       }).lean(),
       getActivePainterTiers(),
+      PainterAddressDetails.findOne({ painterId }).lean(),
+      PainterBankDetails.findOne({ painterId }).select("accountHolder bankName").lean(),
     ]);
     const { currentTier } = getPainterTierState(
       tiers,
@@ -38,6 +42,18 @@ const getMyProfile = async (req, res) => {
 
     const kycStatus = user?.kycStatus || "NOT_SUBMITTED";
     const profileData = profile.toObject();
+    profileData.name = profileData.name || user?.name || "";
+    profileData.mobile = profileData.mobile || user?.mobile || "";
+    const savedEmail = profileData.email || user?.email || "";
+    profileData.email = savedEmail.toLowerCase().endsWith("@accounts.invalid")
+      ? ""
+      : savedEmail;
+    profileData.city = addressDetails?.city || profileData.city || user?.city || "";
+    profileData.address = addressDetails?.address || user?.address || user?.addressLine1 || "";
+    profileData.district = addressDetails?.district || user?.district || "";
+    profileData.state = addressDetails?.state || user?.state || "";
+    profileData.pinCode = addressDetails?.pinCode || user?.pinCode || "";
+    profileData.profileImage = profileData.profileImage || user?.kyc?.profilePhoto || user?.profilePicture || "";
     profileData.tier = currentTier?.tierName || "-";
     profileData.kycStatus = kycStatus;
     profileData.accountStatus = user?.status || "ACTIVE";
@@ -46,7 +62,11 @@ const getMyProfile = async (req, res) => {
       aadhaarNumber: user?.kyc?.aadhaarNumber || "",
       panNumber: user?.kyc?.panNumber || "",
       bankAccountNumber: user?.kyc?.bankAccountNumber || "",
+      accountHolder: user?.kyc?.accountHolder || bankDetails?.accountHolder || "",
+      bankName: user?.kyc?.bankName || bankDetails?.bankName || "",
       ifscCode: user?.kyc?.ifscCode || "",
+      gstNumber: user?.kyc?.gstNumber || "",
+      shopActLicenceNumber: user?.kyc?.shopActLicenceNumber || "",
     };
     profileData.kycDocuments = {
       aadhaar: Boolean(user?.kyc?.aadhaarImage),
@@ -74,12 +94,24 @@ const getMyProfile = async (req, res) => {
 const submitMyKyc = async (req, res) => {
   try {
     const painterId = req.user.userId;
-    const { aadhaarNumber = "", bankAccountNumber = "", ifscCode = "", panNumber = "" } = req.body || {};
+    const {
+      aadhaarNumber = "",
+      accountHolder = "",
+      bankName = "",
+      bankAccountNumber = "",
+      ifscCode = "",
+      panNumber = "",
+      gstNumber = "",
+      shopActLicenceNumber = "",
+    } = req.body || {};
     if (!/^\d{12}$/.test(String(aadhaarNumber).trim())) {
       return res.status(400).json({ success: false, message: "Enter a valid 12-digit Aadhaar number" });
     }
     if (!String(bankAccountNumber).trim() || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(String(ifscCode).trim().toUpperCase())) {
       return res.status(400).json({ success: false, message: "Enter a bank account number and valid IFSC code" });
+    }
+    if (!String(accountHolder).trim() || !String(bankName).trim()) {
+      return res.status(400).json({ success: false, message: "Enter the bank account holder and bank name" });
     }
     if (panNumber && !/^[A-Z]{5}\d{4}[A-Z]$/.test(String(panNumber).trim().toUpperCase())) {
       return res.status(400).json({ success: false, message: "Enter a valid PAN number" });
@@ -106,6 +138,10 @@ const submitMyKyc = async (req, res) => {
       profilePhoto: filePath("profilePhoto") || existing.profilePhoto || profile.profileImage || "",
       panNumber: String(panNumber).trim().toUpperCase(),
       panImage: filePath("panCard") || existing.panImage || "",
+      gstNumber: String(gstNumber).trim().toUpperCase(),
+      shopActLicenceNumber: String(shopActLicenceNumber).trim(),
+      accountHolder: String(accountHolder).trim(),
+      bankName: String(bankName).trim(),
       bankAccountNumber: String(bankAccountNumber).trim(),
       ifscCode: String(ifscCode).trim().toUpperCase(),
       bankPassbook: filePath("bankPassbook") || existing.bankPassbook || "",

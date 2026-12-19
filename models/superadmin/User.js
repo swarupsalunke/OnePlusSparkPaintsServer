@@ -310,6 +310,16 @@ const userSchema = new mongoose.Schema(
         default: "",
       },
 
+      accountHolder: {
+        type: String,
+        default: "",
+      },
+
+      bankName: {
+        type: String,
+        default: "",
+      },
+
       ifscCode: {
         type: String,
         default: "",

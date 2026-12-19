@@ -511,7 +511,7 @@ exports.getPainterCRM = async (req, res) => {
         Number(voiceVideosByPainter.get(id)?.count || 0);
       const points = Number(wallet?.currentPoints || 0);
       const tier = getPainterTierState(tiers, points).currentTier;
-      const rawKycStatus = String(profile?.kycStatus || user.kycStatus || "").toUpperCase();
+      const rawKycStatus = String(user.kycStatus || profile?.kycStatus || "").toUpperCase();
       const kycStatus = rawKycStatus === "VERIFIED" || rawKycStatus === "APPROVED"
         ? "VERIFIED"
         : rawKycStatus === "REJECTED"

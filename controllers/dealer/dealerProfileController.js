@@ -40,10 +40,19 @@ const getDealerProfile = async (req, res) => {
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     ).populate("dealer", "name email mobile role");
+    const profileData = profile.toObject();
+    profileData.dealerName = profileData.dealerName || dealer.name;
+    profileData.mobileNumber = profileData.mobileNumber || dealer.mobile;
+    profileData.email = profileData.email || dealer.email;
+    profileData.businessAddress = profileData.businessAddress || dealer.address;
+    profileData.city = profileData.city || dealer.city;
+    profileData.district = profileData.district || dealer.district;
+    profileData.state = profileData.state || dealer.state;
+    profileData.pinCode = profileData.pinCode || dealer.pinCode;
 
     return res.status(200).json({
       success: true,
-      profile,
+      profile: profileData,
     });
   } catch (error) {
     console.error("Get dealer profile error:", error);
@@ -109,7 +118,7 @@ const submitDealerKyc = async (req, res) => {
   if (!/^\d{12}$/.test(String(aadhaarNumber).trim())) {
     return res.status(400).json({ success: false, message: "Enter a valid 12-digit Aadhaar number" });
   }
-  if (!/^[A-Z]{5}\d{4}[A-Z]$/.test(String(panNumber).trim().toUpperCase())) {
+  if (panNumber && !/^[A-Z]{5}\d{4}[A-Z]$/.test(String(panNumber).trim().toUpperCase())) {
     return res.status(400).json({ success: false, message: "Enter a valid PAN number" });
   }
   if (!String(bankAccountNumber).trim() || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(String(ifscCode).trim().toUpperCase())) {
@@ -145,8 +154,6 @@ const submitDealerKyc = async (req, res) => {
     };
     const requiredDocuments = [
       ["Aadhaar", nextKyc.aadhaarImage],
-      ["PAN Card", nextKyc.panImage],
-      ["GST Certificate", nextKyc.gstCertificate],
       ["Shop Photograph", nextKyc.shopPhotograph],
       ["Cancelled Cheque", nextKyc.cancelledChequeImage],
       ["Bank Passbook", nextKyc.bankPassbook],
@@ -183,47 +190,95 @@ const submitDealerKyc = async (req, res) => {
 const createOrUpdateDealerProfile = async (req, res) => {
   try {
     const dealerId = getDealerId(req);
-
+    if (!mongoose.isValidObjectId(dealerId)) {
+      return res.status(401).json({ success: false, message: "Dealer authentication required" });
+    }
     const {
       dealerName,
       businessName,
       mobileNumber,
       email,
-      gstNumber,
-      panNumber,
-      shopActNumber,
       registrationDate,
       businessAddress,
       city,
       district,
       state,
       pinCode,
+      bankName,
+      accountHolder,
     } = req.body;
 
-    const profile = await DealerProfile.findOneAndUpdate(
-      { dealer: dealerId },
-      {
-        dealer: dealerId,
-        dealerName,
-        businessName,
-        mobileNumber,
-        email,
-        gstNumber,
-        panNumber,
-        shopActNumber,
-        registrationDate: registrationDate || null,
-        businessAddress,
-        city,
-        district,
-        state,
-        pinCode,
-      },
-      {
-        returnDocument: "after",
-        upsert: true,
-        runValidators: true,
-      }
-    );
+    const normalizedEmail = String(email || "").trim().toLowerCase();
+    const normalizedMobile = String(mobileNumber || "").replace(/\D/g, "");
+    const requiredFields = [
+      dealerName,
+      businessName,
+      normalizedMobile,
+      normalizedEmail,
+      businessAddress,
+      city,
+      district,
+      state,
+      pinCode,
+    ];
+    if (requiredFields.some((value) => !String(value || "").trim())) {
+      return res.status(400).json({ success: false, message: "Complete all required personal and business details" });
+    }
+    if (!/^\d{10}$/.test(normalizedMobile)) {
+      return res.status(400).json({ success: false, message: "Enter a valid 10-digit mobile number" });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ success: false, message: "Enter a valid email address" });
+    }
+    if (!/^\d{6}$/.test(String(pinCode).trim())) {
+      return res.status(400).json({ success: false, message: "Enter a valid 6-digit pincode" });
+    }
+
+    const dealer = await User.findOne({ _id: dealerId, role: "DEALER" });
+    if (!dealer) {
+      return res.status(404).json({ success: false, message: "Dealer account not found" });
+    }
+    const existingAccount = await User.findOne({
+      _id: { $ne: dealerId },
+      $or: [{ email: normalizedEmail }, { mobile: normalizedMobile }],
+    }).select("_id");
+    if (existingAccount) {
+      return res.status(409).json({ success: false, message: "That email or mobile number is already in use" });
+    }
+
+    dealer.name = String(dealerName).trim();
+    dealer.email = normalizedEmail;
+    dealer.mobile = normalizedMobile;
+    dealer.address = String(businessAddress).trim();
+    dealer.addressLine1 = String(businessAddress).trim();
+    dealer.city = String(city).trim();
+    dealer.district = String(district).trim();
+    dealer.state = String(state).trim();
+    dealer.pinCode = String(pinCode).trim();
+    const [, profile] = await Promise.all([
+      dealer.save(),
+      DealerProfile.findOneAndUpdate(
+        { dealer: dealerId },
+        {
+          $set: {
+            dealer: dealerId,
+            dealerName: String(dealerName).trim(),
+            businessName: String(businessName).trim(),
+            mobileNumber: normalizedMobile,
+            email: normalizedEmail,
+            registrationDate: registrationDate || null,
+            businessAddress: String(businessAddress).trim(),
+            city: String(city).trim(),
+            district: String(district).trim(),
+            state: String(state).trim(),
+            pinCode: String(pinCode).trim(),
+            "bankDetails.bankName": String(bankName || "").trim(),
+            "bankDetails.accountHolder": String(accountHolder || "").trim(),
+          },
+        },
+        { returnDocument: "after", upsert: true, runValidators: true }
+      ),
+    ]);
 
     res.status(200).json({
       success: true,
@@ -232,6 +287,9 @@ const createOrUpdateDealerProfile = async (req, res) => {
     });
   } catch (error) {
     console.error("Update dealer profile error:", error);
+    if (error.code === 11000) {
+      return res.status(409).json({ success: false, message: "That email or mobile number is already in use" });
+    }
 
     res.status(500).json({
       success: false,

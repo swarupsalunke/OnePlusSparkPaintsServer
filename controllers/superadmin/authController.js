@@ -165,15 +165,22 @@ const registerUser = async (req, res) => {
     let addressDetails = {};
     if (role === "PAINTER") {
       accountName = String(req.body.name || req.body.painterName || "").trim();
+      email = String(req.body.email || "").trim().toLowerCase();
       const channelType = String(req.body.channelType || "").trim().toUpperCase();
       channel = await resolvePainterChannel(channelType, req.body.channelId);
-      if (!accountName || !channel) {
+      if (!accountName || !email || !channel) {
         return res.status(400).json({
           success: false,
-          message: !accountName ? "Painter name is required" : "Select an active channel",
+          message: !accountName
+            ? "Painter name is required"
+            : !email
+              ? "Painter email is required"
+              : "Select an active channel",
         });
       }
-      email = `painter.${mobile}@accounts.invalid`;
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ success: false, message: "Enter a valid email address" });
+      }
     } else {
       accountName = String(req.body.ownerName || "").trim();
       const businessName = String(req.body.businessName || "").trim();
@@ -237,6 +244,7 @@ const registerUser = async (req, res) => {
           painterId: user._id,
           name: accountName,
           mobile,
+          email,
           registrationSource: {
             type: String(req.body.channelType).trim().toUpperCase(),
             referenceId: channel.id,
@@ -269,7 +277,7 @@ const registerUser = async (req, res) => {
       success: true,
       message: role === "DEALER"
         ? "Dealer account created. Sign in to submit your KYC for Admin approval."
-        : "Painter account created. You can now sign in with your mobile number.",
+        : "Painter account created. You can now sign in with your email or mobile number.",
       user: {
         id: user._id,
         userId: user.userId,

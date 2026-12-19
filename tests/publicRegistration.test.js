@@ -61,6 +61,7 @@ test("Painter registration maps selected channel to the server's channel code", 
         role: "PAINTER",
         name: "Painter Name",
         mobile: "9876543210",
+        email: "PAINTER@EXAMPLE.COM",
         channelType: "STORE",
         channelId: String(channelId),
         channelName: "Untrusted submitted name",
@@ -72,8 +73,9 @@ test("Painter registration maps selected channel to the server's channel code", 
 
     assert.equal(res.statusCode, 201);
     assert.equal(createdUser.role, "PAINTER");
-    assert.equal(createdUser.email, "painter.9876543210@accounts.invalid");
+    assert.equal(createdUser.email, "painter@example.com");
     assert.equal(createdUser.status, "ACTIVE");
+    assert.equal(createdProfile.email, "painter@example.com");
     assert.deepEqual(createdProfile.registrationSource, {
       type: "STORE",
       referenceId: String(channelId),
