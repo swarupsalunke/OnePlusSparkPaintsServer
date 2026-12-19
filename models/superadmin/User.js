@@ -137,6 +137,7 @@ const userSchema = new mongoose.Schema(
         "ACCOUNT_MANAGER",
         "MARKETING_MANAGER",
         "STORE_MANAGER",
+        "FRANCHISE_MANAGER",
         "HR_ADMIN_EXECUTIVE",
 
         // Existing Roles

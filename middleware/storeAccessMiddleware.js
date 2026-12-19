@@ -7,6 +7,7 @@ const FollowUp = require("../models/superadmin/FollowUp");
 
 const ADMIN_ROLES = ["SUPER_ADMIN", "DIRECTOR"];
 const STORE_MANAGER_ROLES = ["STORE_MANAGER", "MANAGER"];
+const FRANCHISE_MANAGER_ROLE = "FRANCHISE_MANAGER";
 
 const loadStoreAccessUser = async (req, res, next) => {
   try {
@@ -21,7 +22,7 @@ const loadStoreAccessUser = async (req, res, next) => {
     }
 
     let storeUser = user;
-    if (STORE_MANAGER_ROLES.includes(user.role)) {
+    if (STORE_MANAGER_ROLES.includes(user.role) || user.role === FRANCHISE_MANAGER_ROLE) {
       const managerAssignments = await Store.find({
         $and: [
           {
@@ -113,6 +114,29 @@ const getStoreAccessFilter = (user) => {
       assignments.push({ _id: { $in: user.assignedStoreIds } });
     }
     return { $or: assignments };
+  }
+  if (user.role === FRANCHISE_MANAGER_ROLE) {
+    const readPermission = {
+      $or: [
+        { "managerAssignment.rolePermissions": { $exists: false } },
+        { "managerAssignment.rolePermissions": { $size: 0 } },
+        { "managerAssignment.rolePermissions": "store:read" },
+      ],
+    };
+    const assignments = [
+      { $and: [{ "managerAssignment.user": user._id }, readPermission] },
+      { $and: [{ "managerAssignment.assistantManagerUser": user._id }, readPermission] },
+      { $and: [{ "managerAssignment.alternateManagerUser": user._id }, readPermission] },
+    ];
+    if (user.assignedStoreIds?.length) {
+      assignments.push({ _id: { $in: user.assignedStoreIds } });
+    }
+    return {
+      $and: [
+        { ownershipType: "FRANCHISE_OWNED" },
+        { $or: assignments },
+      ],
+    };
   }
   return { _id: null };
 };

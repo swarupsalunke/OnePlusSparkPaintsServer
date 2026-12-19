@@ -24,7 +24,7 @@ const {
 const { getStoreAccessFilter } = require("../../middleware/storeAccessMiddleware");
 
 const ADMIN_ROLES = ["SUPER_ADMIN", "DIRECTOR"];
-const STORE_ROLES = ["STORE_OWNER", "STORE_MANAGER", "MANAGER"];
+const STORE_ROLES = ["STORE_OWNER", "STORE_MANAGER", "MANAGER", "FRANCHISE_MANAGER"];
 const CRM_ROLES = [
   ...ADMIN_ROLES,
   ...STORE_ROLES,
@@ -95,7 +95,7 @@ const getVisiblePainterIds = async (req) => {
     return [...new Set(painterIds)];
   }
 
-  if (["STORE_OWNER", "STORE_MANAGER", "MANAGER"].includes(role)) {
+  if (["STORE_OWNER", "STORE_MANAGER", "MANAGER", "FRANCHISE_MANAGER"].includes(role)) {
     const stores = await getAccessibleStores(req);
     const storeIds = stores.map((store) => String(store._id));
     if (!storeIds.length) return [];
@@ -317,7 +317,7 @@ exports.getPainter360Profile = async (req, res) => {
     const [user, profile, wallet, transactions, followUps, feedback, images, videos, complaints, tiers] =
       await Promise.all([
         User.findOne({ _id: painterId, role: "PAINTER" })
-          .select("_id userId name mobile email city status kycStatus kycRemarks createdAt")
+          .select("_id userId name mobile email city status kycStatus kycRemarks kyc createdAt")
           .lean(),
         PainterProfile.findOne({ painterId }).lean(),
         RewardWallet.findOne({ user: painterId, userType: "PAINTER" }).lean(),
@@ -423,6 +423,21 @@ exports.getPainter360Profile = async (req, res) => {
         channel: profile?.registrationSource || { type: "UNKNOWN", name: "" },
         kycStatus: normalizeKycStatus(user.kycStatus || profile?.kycStatus),
         kycRemarks: user.kycRemarks || "",
+        kycDetails: {
+          aadhaarNumber: user.kyc?.aadhaarNumber
+            ? `XXXX-XXXX-${String(user.kyc.aadhaarNumber).slice(-4)}`
+            : "",
+          panNumber: user.kyc?.panNumber
+            ? `${String(user.kyc.panNumber).slice(0, 2)}*****${String(user.kyc.panNumber).slice(-2)}`
+            : "",
+          documents: [
+            ["Aadhaar", user.kyc?.aadhaarImage],
+            ["Profile photo", user.kyc?.profilePhoto],
+            ["PAN", user.kyc?.panImage],
+            ["Bank passbook", user.kyc?.bankPassbook],
+            ["Cancelled cheque", user.kyc?.cancelledChequeImage],
+          ].filter(([, url]) => Boolean(url)).map(([label, url]) => ({ label, url })),
+        },
       },
       salesExecutiveAssignments: executiveAssignments,
       cashToken: {
@@ -896,6 +911,15 @@ exports.getPainterCRM = async (req, res) => {
               },
             },
             lastFollowUpAt: { $max: "$createdAt" },
+            nextFollowUpAt: {
+              $min: {
+                $cond: [
+                  { $eq: ["$status", "PENDING"] },
+                  { $ifNull: ["$nextFollowUpDate", "$followUpDate"] },
+                  new Date("9999-12-31T00:00:00.000Z"),
+                ],
+              },
+            },
           },
         },
       ]),
@@ -966,6 +990,9 @@ exports.getPainterCRM = async (req, res) => {
           pendingFollowUps: Number(followUpsByPainter.get(id)?.pendingCount || 0),
           completedFollowUps: Number(followUpsByPainter.get(id)?.completedCount || 0),
           overdueFollowUps: Number(followUpsByPainter.get(id)?.overdueCount || 0),
+          nextFollowUpAt: followUpsByPainter.get(id)?.nextFollowUpAt?.getFullYear?.() === 9999
+            ? null
+            : followUpsByPainter.get(id)?.nextFollowUpAt || null,
         },
       };
     });
@@ -1149,6 +1176,8 @@ exports.createPainterFollowUp = async (req, res) => {
         ? "COMPANY_ADMIN"
         : role === "STORE_OWNER" || role === "STORE_MANAGER" || role === "MANAGER"
           ? "STORE"
+          : role === "FRANCHISE_MANAGER"
+            ? "FRANCHISE"
           : role,
       painterName: painter.name || "",
       painterUserId: painter.userId || "",

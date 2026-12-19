@@ -223,6 +223,20 @@ test("store access filters limit owners and managers to their assigned stores", 
   );
 });
 
+test("Franchise managers are scoped to assigned franchise-owned Stores only", () => {
+  const managerId = new mongoose.Types.ObjectId();
+  const storeId = new mongoose.Types.ObjectId();
+  assert.ok(User.schema.path("role").enumValues.includes("FRANCHISE_MANAGER"));
+  const filter = getStoreAccessFilter({
+    _id: managerId,
+    role: "FRANCHISE_MANAGER",
+    assignedStoreIds: [storeId],
+  });
+
+  assert.deepEqual(filter.$and[0], { ownershipType: "FRANCHISE_OWNED" });
+  assert.deepEqual(filter.$and[1].$or.at(-1), { _id: { $in: [storeId] } });
+});
+
 test("store managers cannot access recovery follow-ups for an unassigned store", async (t) => {
   const assignedStoreId = new mongoose.Types.ObjectId();
   const otherStoreId = new mongoose.Types.ObjectId();
