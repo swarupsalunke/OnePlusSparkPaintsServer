@@ -4,6 +4,7 @@ const router = express.Router();
 const upload = require("../../middleware/uploadMiddleware");
 const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
+const { requireApprovedDealer } = require("../../middleware/dealerKycAccessMiddleware");
 
 const {
   createDocument,
@@ -41,7 +42,7 @@ router.get("/", authMiddleware, roleMiddleware("SUPER_ADMIN"), getDocuments);
 // =====================================================
 router.get("/sales-executive", authMiddleware, roleMiddleware("SALES_EXECUTIVE"), getSalesExecutiveDocuments);
 
-router.get("/dealer", authMiddleware, roleMiddleware("DEALER"), getDealerDocuments);
+router.get("/dealer", authMiddleware, roleMiddleware("DEALER"), requireApprovedDealer, getDealerDocuments);
 
 
 // =====================================================
@@ -80,6 +81,6 @@ router.delete("/:id", authMiddleware, roleMiddleware("SUPER_ADMIN"), deleteDocum
 // =====================================================
 // DOWNLOAD DOCUMENT
 // =====================================================
-router.get("/:id/download", authMiddleware, downloadDocument);
+router.get("/:id/download", authMiddleware, requireApprovedDealer, downloadDocument);
 
 module.exports = router;

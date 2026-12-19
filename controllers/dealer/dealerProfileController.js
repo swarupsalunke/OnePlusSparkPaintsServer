@@ -1,6 +1,7 @@
 const DealerProfile = require("../../models/dealer/DealerProfile");
 const User = require("../../models/superadmin/User");
 const bcrypt = require("bcryptjs");
+const mongoose = require("mongoose");
 
 const getDealerId = (req) => {
   return req.user?._id || req.user?.id || req.user?.userId;
@@ -9,19 +10,38 @@ const getDealerId = (req) => {
 const getDealerProfile = async (req, res) => {
   try {
     const dealerId = getDealerId(req);
-
-    const profile = await DealerProfile.findOne({
-      dealer: dealerId,
-    }).populate("dealer", "name email mobile role");
-
-    if (!profile) {
+    if (!mongoose.isValidObjectId(dealerId)) {
+      return res.status(401).json({ success: false, message: "Dealer authentication required" });
+    }
+    const dealer = await User.findOne({ _id: dealerId, role: "DEALER" })
+      .select("name email mobile address city district state pinCode")
+      .lean();
+    if (!dealer) {
       return res.status(404).json({
         success: false,
-        message: "Dealer profile not found",
+        message: "Dealer account not found",
       });
     }
 
-    res.status(200).json({
+    const profile = await DealerProfile.findOneAndUpdate(
+      { dealer: dealerId },
+      {
+        $setOnInsert: {
+          dealer: dealerId,
+          dealerName: dealer.name,
+          email: dealer.email,
+          mobileNumber: dealer.mobile,
+          businessAddress: dealer.address,
+          city: dealer.city,
+          district: dealer.district,
+          state: dealer.state,
+          pinCode: dealer.pinCode,
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    ).populate("dealer", "name email mobile role");
+
+    return res.status(200).json({
       success: true,
       profile,
     });
@@ -33,6 +53,130 @@ const getDealerProfile = async (req, res) => {
       message: "Failed to fetch dealer profile",
       error: error.message,
     });
+  }
+};
+
+const getDealerKycStatus = async (req, res) => {
+  try {
+    const dealerId = getDealerId(req);
+    if (!mongoose.isValidObjectId(dealerId)) {
+      return res.status(401).json({ success: false, message: "Dealer authentication required" });
+    }
+    const dealer = await User.findOne({ _id: dealerId, role: "DEALER" })
+      .select("kyc kycStatus kycRemarks")
+      .lean();
+    if (!dealer) return res.status(404).json({ success: false, message: "Dealer account not found" });
+    const kyc = dealer.kyc || {};
+    return res.status(200).json({
+      success: true,
+      kycStatus: dealer.kycStatus || "NOT_SUBMITTED",
+      remarks: dealer.kycRemarks || "",
+      details: {
+        aadhaarNumber: kyc.aadhaarNumber || "",
+        panNumber: kyc.panNumber || "",
+        gstNumber: kyc.gstNumber || "",
+        shopActLicenceNumber: kyc.shopActLicenceNumber || "",
+        bankAccountNumber: kyc.bankAccountNumber || "",
+        ifscCode: kyc.ifscCode || "",
+      },
+      documents: {
+        aadhaar: Boolean(kyc.aadhaarImage),
+        panCard: Boolean(kyc.panImage),
+        gstCertificate: Boolean(kyc.gstCertificate),
+        shopPhotograph: Boolean(kyc.shopPhotograph),
+        cancelledCheque: Boolean(kyc.cancelledChequeImage),
+        bankPassbook: Boolean(kyc.bankPassbook),
+      },
+    });
+  } catch (error) {
+    console.error("Get Dealer KYC status error:", error);
+    return res.status(500).json({ success: false, message: "Failed to fetch Dealer KYC status" });
+  }
+};
+
+const submitDealerKyc = async (req, res) => {
+  const dealerId = getDealerId(req);
+  const {
+    aadhaarNumber = "",
+    panNumber = "",
+    gstNumber = "",
+    shopActLicenceNumber = "",
+    bankAccountNumber = "",
+    ifscCode = "",
+  } = req.body || {};
+  const files = req.files || {};
+  const getFileUrl = (field) => files[field]?.[0]?.path || "";
+  if (!/^\d{12}$/.test(String(aadhaarNumber).trim())) {
+    return res.status(400).json({ success: false, message: "Enter a valid 12-digit Aadhaar number" });
+  }
+  if (!/^[A-Z]{5}\d{4}[A-Z]$/.test(String(panNumber).trim().toUpperCase())) {
+    return res.status(400).json({ success: false, message: "Enter a valid PAN number" });
+  }
+  if (!String(bankAccountNumber).trim() || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(String(ifscCode).trim().toUpperCase())) {
+    return res.status(400).json({ success: false, message: "Enter a bank account number and valid IFSC code" });
+  }
+
+  try {
+    if (!mongoose.isValidObjectId(dealerId)) {
+      return res.status(401).json({ success: false, message: "Dealer authentication required" });
+    }
+    const dealer = await User.findOne({ _id: dealerId, role: "DEALER" });
+    if (!dealer) return res.status(404).json({ success: false, message: "Dealer account not found" });
+    if (dealer.kycStatus === "APPROVED") {
+      return res.status(409).json({ success: false, message: "Dealer KYC is already approved" });
+    }
+
+    const currentKyc = dealer.kyc?.toObject?.() || dealer.kyc || {};
+    const nextKyc = {
+      ...currentKyc,
+      aadhaarNumber: String(aadhaarNumber).trim(),
+      aadhaarImage: getFileUrl("aadhaar") || currentKyc.aadhaarImage || "",
+      panNumber: String(panNumber).trim().toUpperCase(),
+      panImage: getFileUrl("panCard") || currentKyc.panImage || "",
+      gstNumber: String(gstNumber).trim().toUpperCase(),
+      gstCertificate: getFileUrl("gstCertificate") || currentKyc.gstCertificate || "",
+      shopActLicenceNumber: String(shopActLicenceNumber).trim(),
+      shopPhotograph: getFileUrl("shopPhotograph") || currentKyc.shopPhotograph || "",
+      businessLicence: getFileUrl("businessLicence") || currentKyc.businessLicence || "",
+      bankAccountNumber: String(bankAccountNumber).trim(),
+      ifscCode: String(ifscCode).trim().toUpperCase(),
+      cancelledChequeImage: getFileUrl("cancelledCheque") || currentKyc.cancelledChequeImage || "",
+      bankPassbook: getFileUrl("bankPassbook") || currentKyc.bankPassbook || "",
+    };
+    const requiredDocuments = [
+      ["Aadhaar", nextKyc.aadhaarImage],
+      ["PAN Card", nextKyc.panImage],
+      ["GST Certificate", nextKyc.gstCertificate],
+      ["Shop Photograph", nextKyc.shopPhotograph],
+      ["Cancelled Cheque", nextKyc.cancelledChequeImage],
+      ["Bank Passbook", nextKyc.bankPassbook],
+    ];
+    const missingDocuments = requiredDocuments
+      .filter(([, path]) => !path)
+      .map(([name]) => name);
+    if (missingDocuments.length) {
+      return res.status(400).json({
+        success: false,
+        message: "Upload all required Dealer KYC documents",
+        missingDocuments,
+      });
+    }
+
+    dealer.kyc = nextKyc;
+    dealer.kycStatus = "PENDING";
+    dealer.kycRemarks = "";
+    await dealer.save();
+    return res.status(200).json({
+      success: true,
+      message: "Dealer KYC submitted for Company Admin approval",
+      kycStatus: dealer.kycStatus,
+    });
+  } catch (error) {
+    console.error("Submit Dealer KYC error:", error);
+    if (error.name === "ValidationError") {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+    return res.status(500).json({ success: false, message: "Failed to submit Dealer KYC" });
   }
 };
 
@@ -288,6 +432,8 @@ const changeDealerPassword = async (req, res) => {
 
 module.exports = {
   getDealerProfile,
+  getDealerKycStatus,
+  submitDealerKyc,
   createOrUpdateDealerProfile,
   updateBankDetails,
   updateProfilePicture,

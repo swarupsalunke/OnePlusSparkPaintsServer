@@ -3,6 +3,7 @@ const express = require("express");
 const router = express.Router();
 const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
+const { requireApprovedDealer } = require("../../middleware/dealerKycAccessMiddleware");
 
 const {
   createNotification,
@@ -21,8 +22,8 @@ router.post(
   createNotification
 );
 
-router.get("/inbox", authMiddleware, getRecipientNotifications);
-router.post("/:id/read", authMiddleware, markRecipientNotificationRead);
+router.get("/inbox", authMiddleware, requireApprovedDealer, getRecipientNotifications);
+router.post("/:id/read", authMiddleware, requireApprovedDealer, markRecipientNotificationRead);
 
 router.get(
   "/",

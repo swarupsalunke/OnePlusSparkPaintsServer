@@ -75,7 +75,7 @@ const getPainterDashboard = async (req, res) => {
         type: isFranchise ? "FRANCHISE" : "STORE",
         label: isFranchise ? "Franchise" : "Store",
         name: store?.storeName || source.name || "",
-        identifier: store?.storeCode || "",
+        identifier: source.channelCode || store?.storeCode || "",
         location: [store?.address, store?.city].filter(Boolean).join(", "),
       };
     } else if (source.type === "DEALER" && source.referenceId) {
@@ -86,8 +86,20 @@ const getPainterDashboard = async (req, res) => {
       registrationSource = {
         type: "DEALER",
         label: "Dealer",
-        name: dealer?.name || source.name || "",
-        identifier: dealer?.userId || "",
+        name: source.name || dealer?.name || "",
+        identifier: source.channelCode || dealer?.userId || "",
+        location: "",
+      };
+    } else if (source.type === "SALES_EXECUTIVE" && source.referenceId) {
+      const salesExecutive = await User.findOne({
+        _id: source.referenceId,
+        role: "SALES_EXECUTIVE",
+      }).select("name userId").lean();
+      registrationSource = {
+        type: "SALES_EXECUTIVE",
+        label: "Sales Executive",
+        name: source.name || salesExecutive?.name || "",
+        identifier: source.channelCode || salesExecutive?.userId || "",
         location: "",
       };
     } else if (source.type && source.type !== "UNKNOWN") {

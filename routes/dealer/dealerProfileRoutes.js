@@ -3,6 +3,8 @@ const router = express.Router();
 
 const {
   getDealerProfile,
+  getDealerKycStatus,
+  submitDealerKyc,
   createOrUpdateDealerProfile,
   updateBankDetails,
   updateProfilePicture,
@@ -13,8 +15,24 @@ const {
 const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
 const dealerProfileUpload = require("../../middleware/dealerProfileUpload");
+const registrationUpload = require("../../middleware/registrationUpload");
 
 router.get("/", authMiddleware, roleMiddleware("DEALER"), getDealerProfile);
+router.get("/kyc-status", authMiddleware, roleMiddleware("DEALER"), getDealerKycStatus);
+router.post(
+  "/kyc",
+  authMiddleware,
+  roleMiddleware("DEALER"),
+  registrationUpload([
+    { name: "aadhaar", maxCount: 1 },
+    { name: "panCard", maxCount: 1 },
+    { name: "gstCertificate", maxCount: 1 },
+    { name: "shopPhotograph", maxCount: 1 },
+    { name: "cancelledCheque", maxCount: 1 },
+    { name: "bankPassbook", maxCount: 1 },
+  ]),
+  submitDealerKyc
+);
 
 router.put("/", authMiddleware, roleMiddleware("DEALER"), createOrUpdateDealerProfile);
 

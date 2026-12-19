@@ -16,10 +16,11 @@ const {
 } = require("../../controllers/superadmin/painterSchemeClaimController");
 const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
+const { requireApprovedDealer } = require("../../middleware/dealerKycAccessMiddleware");
 
 const router = express.Router();
 
-router.get("/dealer/active", authMiddleware, roleMiddleware("DEALER"), getDealerSchemes);
+router.get("/dealer/active", authMiddleware, roleMiddleware("DEALER"), requireApprovedDealer, getDealerSchemes);
 router.use(authMiddleware, roleMiddleware("SUPER_ADMIN"));
 
 const upload = multer({

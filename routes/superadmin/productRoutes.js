@@ -19,6 +19,7 @@ const {
 const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
 const productUpload = require("../../middleware/productUpload");
+const { requireApprovedDealer } = require("../../middleware/dealerKycAccessMiddleware");
 
 router.get(
   "/attributes",
@@ -72,6 +73,7 @@ router.get(
     "SALES_EXECUTIVE",
     "DEALER"
   ),
+  requireApprovedDealer,
   getProducts
 );
 
@@ -106,6 +108,7 @@ router.get(
     "SALES_EXECUTIVE",
     "DEALER"
   ),
+  requireApprovedDealer,
   getProductById
 );
 

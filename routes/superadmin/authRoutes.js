@@ -2,6 +2,7 @@ const express = require("express");
 
 const {
   registerUser,
+  getRegistrationChannels,
   loginUser,
   sendForgotPasswordOTP,
   verifyForgotPasswordOTP,
@@ -11,6 +12,7 @@ const {
 const router = express.Router();
 
 router.post("/register", registerUser);
+router.get("/registration-channels", getRegistrationChannels);
 
 router.post("/login", loginUser);
 

@@ -1416,6 +1416,10 @@ const approveKyc = async (req, res) => {
     // Update KYC status
     user.kycStatus = "APPROVED";
     user.kycRemarks = remarks || "KYC approved";
+    if (user.role === "DEALER") {
+      user.dealerApprovalStatus = "APPROVED";
+      if (user.status === "PENDING") user.status = "ACTIVE";
+    }
 
     await user.save();
 

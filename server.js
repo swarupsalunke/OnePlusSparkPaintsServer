@@ -127,6 +127,7 @@ const dealerReferralRoutes = require("./routes/dealer/dealerReferralRoutes");
 const dealerComplaintRoutes = require("./routes/dealer/dealerComplaintRoutes");
 const dealerProfileRoutes = require("./routes/dealer/dealerProfileRoutes");
 const dealerSparkClubRoutes = require("./routes/dealer/dealerSparkClubRoutes");
+const dealerKycAccessMiddleware = require("./middleware/dealerKycAccessMiddleware");
 
 // Sales
 const salesExecutiveAttendanceRoutes = require("./routes/salesExecutive/salesExecutiveAttendanceRoutes");
@@ -413,6 +414,12 @@ app.use("/api/painter/analytics", painterAnalyticsRoutes);
 app.use("/api/painter/analytics", painterAnalyticsRoutes);
 
 // Dealer
+app.use(
+  "/api/dealer",
+  require("./middleware/authMiddleware"),
+  require("./middleware/roleMiddleware")("DEALER"),
+  dealerKycAccessMiddleware
+);
 app.use("/api/dealer/cart", dealerCartRoutes);
 app.use("/api/dealer/orders", dealerOrderRoutes);
 app.use("/api/dealer/reward-wallet", dealerRewardWalletRoutes);

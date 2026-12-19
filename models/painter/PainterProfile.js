@@ -15,6 +15,7 @@ const registrationSourceSchema = new mongoose.Schema(
       default: "UNKNOWN",
     },
     referenceId: { type: String, trim: true, default: "" },
+    channelCode: { type: String, trim: true, default: "" },
     name: { type: String, trim: true, default: "" },
     assignedBy: {
       type: mongoose.Schema.Types.ObjectId,

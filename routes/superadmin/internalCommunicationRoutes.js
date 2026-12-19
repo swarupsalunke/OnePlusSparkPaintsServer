@@ -16,6 +16,9 @@ const {
 
 const authMiddleware = require("../../middleware/authMiddleware");
 const uploadChatAttachment = require("../../middleware/uploadChatAttachment");
+const { requireApprovedDealer } = require("../../middleware/dealerKycAccessMiddleware");
+
+router.use(authMiddleware, requireApprovedDealer);
 
 // GET ALL CONVERSATIONS
 router.get("/", authMiddleware, getConversations);

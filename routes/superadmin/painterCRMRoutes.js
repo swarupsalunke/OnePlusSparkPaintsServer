@@ -7,6 +7,7 @@ const {
   requireDailyReportPermission,
 } = require("../../middleware/storeAccessMiddleware");
 const registrationUpload = require("../../middleware/registrationUpload");
+const { requireApprovedDealer } = require("../../middleware/dealerKycAccessMiddleware");
 const {
   getPainterCRM,
   getPainterCRMOptions,
@@ -28,7 +29,7 @@ const {
   SPARK_CLUB_ROLES,
 } = require("../../controllers/superadmin/painterCRMController");
 
-router.use(authMiddleware, loadStoreAccessUser);
+router.use(authMiddleware, requireApprovedDealer, loadStoreAccessUser);
 router.get("/", roleMiddleware(...CRM_ROLES), getPainterCRM);
 router.get("/sources", roleMiddleware(...ADMIN_ROLES), getPainterCRMOptions);
 router.get("/store-context", roleMiddleware(...SPARK_CLUB_ROLES), getStoreSparkClubContext);

@@ -4,101 +4,272 @@ const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
 const OTP = require("../../models/superadmin/OTP");
 const mongoose = require("mongoose");
+const Store = require("../../models/superadmin/Store");
+const PainterProfile = require("../../models/painter/PainterProfile");
+const DealerProfile = require("../../models/dealer/DealerProfile");
 const sendPasswordResetEmail = require("../../services/passwordResetEmailService");
 
-// 3. Generate a unique User ID
-// let userId;
-// let isUnique = false;f
+const PAINTER_CHANNEL_TYPES = ["STORE", "DEALER", "FRANCHISE", "SALES_EXECUTIVE"];
 
-// while (!isUnique) {
-//   const lastUser = await User.findOne(
-//     {},
-//     { userId: 1 }
-//   ).sort({ createdAt: -1 });
+const normalizeMobile = (value) => String(value || "").replace(/\D/g, "");
 
-//   let nextNumber = 1;
+const isValidMobile = (mobile) => /^\d{10}$/.test(mobile);
 
-//   if (lastUser && lastUser.userId) {
-//     const match = lastUser.userId.match(/^USR(\d+)$/);
+const generateUserId = async () => {
+  const lastUser = await User.findOne({ userId: /^USR\d+$/ })
+    .sort({ createdAt: -1 })
+    .select("userId")
+    .lean();
+  const lastNumber = Number(lastUser?.userId?.match(/^USR(\d+)$/)?.[1] || 0);
+  return `USR${String(lastNumber + 1).padStart(3, "0")}`;
+};
 
-//     if (match) {
-//       nextNumber = Number(match[1]) + 1;
-//     } else {
-//       nextNumber = Date.now();
-//     }
-//   }
+const resolvePainterChannel = async (type, channelId) => {
+  if (!PAINTER_CHANNEL_TYPES.includes(type) || !mongoose.isValidObjectId(channelId)) {
+    return null;
+  }
 
-//   userId = `USR${String(nextNumber).padStart(3, "0")}`;
+  if (type === "STORE" || type === "FRANCHISE") {
+    const filter = {
+      _id: channelId,
+      isDraft: { $ne: true },
+      status: "ACTIVE",
+      ownershipType: type === "FRANCHISE"
+        ? "FRANCHISE_OWNED"
+        : { $in: ["COMPANY_OWNED", ""] },
+    };
+    const store = await Store.findOne(filter)
+      .select("_id storeName storeCode")
+      .lean();
+    return store
+      ? { id: String(store._id), name: store.storeName, code: store.storeCode }
+      : null;
+  }
 
-//   const existingId = await User.findOne({ userId });
+  if (type === "DEALER") {
+    const dealer = await User.findOne({
+      _id: channelId,
+      role: "DEALER",
+      status: "ACTIVE",
+      kycStatus: "APPROVED",
+    })
+      .select("_id name userId")
+      .lean();
+    if (!dealer) return null;
+    const profile = await DealerProfile.findOne({ dealer: dealer._id })
+      .select("businessName")
+      .lean();
+    return {
+      id: String(dealer._id),
+      name: profile?.businessName || dealer.name,
+      code: dealer.userId,
+    };
+  }
 
-//   if (!existingId) {
-//     isUnique = true;
-//   }
-// }
+  const salesExecutive = await User.findOne({
+    _id: channelId,
+    role: "SALES_EXECUTIVE",
+    status: "ACTIVE",
+  })
+    .select("_id name userId")
+    .lean();
+  return salesExecutive
+    ? { id: String(salesExecutive._id), name: salesExecutive.name, code: salesExecutive.userId }
+    : null;
+};
+
+const getRegistrationChannels = async (req, res) => {
+  const type = String(req.query.type || "").trim().toUpperCase();
+  if (!PAINTER_CHANNEL_TYPES.includes(type)) {
+    return res.status(400).json({ success: false, message: "Select a valid Painter channel type" });
+  }
+
+  try {
+    let channels = [];
+    if (type === "STORE" || type === "FRANCHISE") {
+      const ownershipType = type === "FRANCHISE"
+        ? "FRANCHISE_OWNED"
+        : { $in: ["COMPANY_OWNED", ""] };
+      const stores = await Store.find({
+        isDraft: { $ne: true },
+        status: "ACTIVE",
+        ownershipType,
+      })
+        .select("_id storeName")
+        .sort({ storeName: 1 })
+        .lean();
+      channels = stores.map((store) => ({ id: String(store._id), name: store.storeName }));
+    } else if (type === "DEALER") {
+      const dealers = await User.find({
+        role: "DEALER",
+        status: "ACTIVE",
+        kycStatus: "APPROVED",
+      })
+        .select("_id name")
+        .sort({ name: 1 })
+        .lean();
+      const dealerIds = dealers.map((dealer) => dealer._id);
+      const profiles = await DealerProfile.find({ dealer: { $in: dealerIds } })
+        .select("dealer businessName")
+        .lean();
+      const businessNames = new Map(
+        profiles.map((profile) => [String(profile.dealer), profile.businessName])
+      );
+      channels = dealers.map((dealer) => ({
+        id: String(dealer._id),
+        name: businessNames.get(String(dealer._id)) || dealer.name,
+      }));
+    } else {
+      const salesExecutives = await User.find({ role: "SALES_EXECUTIVE", status: "ACTIVE" })
+        .select("_id name")
+        .sort({ name: 1 })
+        .lean();
+      channels = salesExecutives.map((salesExecutive) => ({
+        id: String(salesExecutive._id),
+        name: salesExecutive.name,
+      }));
+    }
+
+    return res.status(200).json({ success: true, channels });
+  } catch (error) {
+    console.error("Get registration channels error:", error);
+    return res.status(500).json({ success: false, message: "Failed to fetch registration channels" });
+  }
+};
 
 const registerUser = async (req, res) => {
   try {
-    const { name, email, mobile, password, role } = req.body;
-
-    // 1. Required fields check
-    if (!name || !email || !mobile || !password || !role) {
+    const role = String(req.body.role || "").trim().toUpperCase();
+    const mobile = normalizeMobile(req.body.mobile);
+    const password = String(req.body.password || "");
+    const confirmPassword = String(req.body.confirmPassword || "");
+    if (!["PAINTER", "DEALER"].includes(role)) {
+      return res.status(400).json({ success: false, message: "Only Painter and Dealer accounts can be created here" });
+    }
+    if (!isValidMobile(mobile)) {
       return res.status(400).json({
         success: false,
-        message: "All fields are required",
+        message: "Enter a valid 10-digit mobile number",
       });
     }
+    if (password.length < 8) {
+      return res.status(400).json({ success: false, message: "Password must be at least 8 characters" });
+    }
+    if (password !== confirmPassword) {
+      return res.status(400).json({ success: false, message: "Password and confirmation do not match" });
+    }
 
-    // 2. Check existing user
+    let accountName;
+    let email = "";
+    let channel = null;
+    let addressDetails = {};
+    if (role === "PAINTER") {
+      accountName = String(req.body.name || req.body.painterName || "").trim();
+      const channelType = String(req.body.channelType || "").trim().toUpperCase();
+      channel = await resolvePainterChannel(channelType, req.body.channelId);
+      if (!accountName || !channel) {
+        return res.status(400).json({
+          success: false,
+          message: !accountName ? "Painter name is required" : "Select an active channel",
+        });
+      }
+      email = `painter.${mobile}@accounts.invalid`;
+    } else {
+      accountName = String(req.body.ownerName || "").trim();
+      const businessName = String(req.body.businessName || "").trim();
+      email = String(req.body.email || "").trim().toLowerCase();
+      const state = String(req.body.state || "").trim();
+      const district = String(req.body.district || "").trim();
+      const city = String(req.body.city || "").trim();
+      const address = String(req.body.address || "").trim();
+      const pinCode = String(req.body.pinCode || "").trim();
+      if (!businessName || !accountName || !email || !state || !district || !city || !address || !pinCode) {
+        return res.status(400).json({ success: false, message: "Complete all required Dealer details" });
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ success: false, message: "Enter a valid email address" });
+      }
+      if (!/^\d{6}$/.test(pinCode)) {
+        return res.status(400).json({ success: false, message: "Enter a valid 6-digit pincode" });
+      }
+      addressDetails = { businessName, state, district, city, address, pinCode };
+    }
+
     const existingUser = await User.findOne({
       $or: [{ email }, { mobile }],
-    });
-
+    }).select("_id");
     if (existingUser) {
       return res.status(409).json({
         success: false,
-        message: "User with this email or mobile already exists",
+        message: "An account with this mobile number or email already exists",
       });
     }
 
-    // 3. Generate User ID
-    const lastUser = await User.findOne(
-      {},
-      { userId: 1 }
-    ).sort({ createdAt: -1 });
-
-    let nextNumber = 1;
-
-    if (lastUser && lastUser.userId) {
-      const lastNumber = parseInt(
-        lastUser.userId.replace("USR", ""),
-        10
-      );
-
-      if (!isNaN(lastNumber)) {
-        nextNumber = lastNumber + 1;
-      }
-    }
-
-    const userId = `USR${String(nextNumber).padStart(3, "0")}`;
-
-    // 4. Hash password
+    const userId = await generateUserId();
     const hashedPassword = await bcrypt.hash(password, 10);
-
-    // 5. Create user
     const user = await User.create({
-      name,
+      name: accountName,
       userId,
       email,
       mobile,
       password: hashedPassword,
       role,
+      ...(role === "PAINTER"
+        ? {
+            status: "ACTIVE",
+            kycStatus: "NOT_SUBMITTED",
+          }
+        : {
+            status: "PENDING",
+            kycStatus: "NOT_SUBMITTED",
+            address: addressDetails.address,
+            addressLine1: addressDetails.address,
+            state: addressDetails.state,
+            district: addressDetails.district,
+            city: addressDetails.city,
+            pinCode: addressDetails.pinCode,
+          }),
     });
 
-    // 6. Response
-    res.status(201).json({
+    try {
+      if (role === "PAINTER") {
+        await PainterProfile.create({
+          painterId: user._id,
+          name: accountName,
+          mobile,
+          registrationSource: {
+            type: String(req.body.channelType).trim().toUpperCase(),
+            referenceId: channel.id,
+            channelCode: channel.code,
+            name: channel.name,
+            assignedAt: new Date(),
+          },
+          kycStatus: "Pending",
+        });
+      } else {
+        await DealerProfile.create({
+          dealer: user._id,
+          dealerName: accountName,
+          businessName: addressDetails.businessName,
+          mobileNumber: mobile,
+          email,
+          businessAddress: addressDetails.address,
+          city: addressDetails.city,
+          district: addressDetails.district,
+          state: addressDetails.state,
+          pinCode: addressDetails.pinCode,
+        });
+      }
+    } catch (profileError) {
+      await User.deleteOne({ _id: user._id });
+      throw profileError;
+    }
+
+    return res.status(201).json({
       success: true,
-      message: "User registered successfully",
+      message: role === "DEALER"
+        ? "Dealer account created. Sign in to submit your KYC for Admin approval."
+        : "Painter account created. You can now sign in with your mobile number.",
       user: {
         id: user._id,
         userId: user.userId,
@@ -108,27 +279,31 @@ const registerUser = async (req, res) => {
         role: user.role,
         permissions: user.permissions || [],
         status: user.status,
+        kycStatus: user.kycStatus,
       },
     });
   } catch (error) {
-    console.error("Register error:", error.message);
-
-    res.status(500).json({
-      success: false,
-      message: "Server error",
-    });
+    console.error("Register account error:", error);
+    if (error.code === 11000) {
+      return res.status(409).json({ success: false, message: "An account with these details already exists" });
+    }
+    if (error.name === "ValidationError") {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+    return res.status(500).json({ success: false, message: "Failed to create account" });
   }
 };
 
 const loginUser = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, identifier, mobile, password } = req.body;
+    const loginIdentifier = String(identifier || email || mobile || "").trim();
 
     // 1. Check required fields
-    if (!email || !password) {
+    if (!loginIdentifier || !password) {
       return res.status(400).json({
         success: false,
-        message: "Email and password are required",
+        message: "Email or mobile number and password are required",
       });
     }
 
@@ -141,7 +316,16 @@ const loginUser = async (req, res) => {
     }
 
     // 2. Find user
-    const user = await User.findOne({ email });
+    const mobileIdentifier = normalizeMobile(loginIdentifier);
+    const userFilter = isValidMobile(mobileIdentifier)
+      ? {
+          $or: [
+            { email: loginIdentifier.toLowerCase() },
+            { mobile: mobileIdentifier },
+          ],
+        }
+      : { email: loginIdentifier.toLowerCase() };
+    const user = await User.findOne(userFilter);
 
     if (!user) {
       return res.status(401).json({
@@ -152,7 +336,13 @@ const loginUser = async (req, res) => {
 
 
     // Allow ACTIVE and INACTIVE users to login
-    if (["BLOCKED", "PENDING", "SUSPENDED"].includes(user.status)) {
+    const pendingDealerKyc = user.role === "DEALER" &&
+      user.status === "PENDING" &&
+      user.kycStatus !== "APPROVED";
+    if (
+      ["BLOCKED", "SUSPENDED"].includes(user.status) ||
+      (user.status === "PENDING" && !pendingDealerKyc)
+    ) {
       return res.status(403).json({
         success: false,
         message: "Your account is not allowed to login",
@@ -566,6 +756,7 @@ const resetPassword = async (req, res) => {
 
 module.exports = {
   registerUser,
+  getRegistrationChannels,
   loginUser,
   sendForgotPasswordOTP,
   verifyForgotPasswordOTP,

@@ -290,6 +290,10 @@ const userSchema = new mongoose.Schema(
         type: String,
         default: "",
       },
+      profilePhoto: {
+        type: String,
+        default: "",
+      },
 
       panNumber: {
         type: String,
@@ -312,6 +316,22 @@ const userSchema = new mongoose.Schema(
       },
 
       cancelledChequeImage: {
+        type: String,
+        default: "",
+      },
+      bankPassbook: {
+        type: String,
+        default: "",
+      },
+      gstCertificate: {
+        type: String,
+        default: "",
+      },
+      shopPhotograph: {
+        type: String,
+        default: "",
+      },
+      businessLicence: {
         type: String,
         default: "",
       },
