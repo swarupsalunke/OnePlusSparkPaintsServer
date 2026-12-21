@@ -375,6 +375,11 @@ exports.getPainter360Profile = async (req, res) => {
     const cashEarned = cashTransactions
       .filter((item) => creditTypes.has(item.transactionType) && postedStatuses.has(item.status))
       .reduce((total, item) => total + Number(item.cashAmount || 0), 0);
+    const cashPoints = cashTransactions
+      .filter((item) =>
+        item.transactionType === "ADD" && item.reference && confirmedScanStatuses.has(item.status)
+      )
+      .reduce((total, item) => total + Number(item.cashAmount || 0), 0);
     const cashPaid = cashTransactions
       .filter((item) => item.transactionType === "DEDUCT" && postedStatuses.has(item.status))
       .reduce((total, item) => total + Number(item.cashAmount || 0), 0);
@@ -444,7 +449,7 @@ exports.getPainter360Profile = async (req, res) => {
         total: new Set(cashTransactions
           .filter((item) => item.transactionType === "ADD" && item.reference && confirmedScanStatuses.has(item.status))
           .map((item) => item.reference)).size,
-        cashPoints: cashEarned,
+        cashPoints,
         latestScanDate: latestCashScan,
         history: cashTransactions,
       },
@@ -836,6 +841,7 @@ exports.getPainterCRM = async (req, res) => {
             rewardType: "CASH",
             transactionType: "ADD",
             status: { $in: ["COMPLETED", "RELEASED", "APPROVED"] },
+            reference: { $exists: true, $nin: [null, ""] },
           },
         },
         {
@@ -977,6 +983,7 @@ exports.getPainterCRM = async (req, res) => {
             Number(barcodeByPainter.get(id)?.count || 0) +
             Number(qr?.count || 0),
           points,
+          cashPoints: Number(cashTransaction?.amount || 0),
           cashback: Number(wallet?.currentCashBalance || 0),
           cashbackEarned: Number(cashTransaction?.amount || 0),
           lastCashScanAt: cashTransaction?.lastScanAt || null,

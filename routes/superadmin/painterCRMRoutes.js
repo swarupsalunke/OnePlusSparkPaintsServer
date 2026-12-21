@@ -36,7 +36,7 @@ const {
 router.use(authMiddleware, requireApprovedDealer, loadStoreAccessUser);
 router.get("/", roleMiddleware(...CRM_ROLES), getPainterCRM);
 router.get("/:painterId/360", roleMiddleware(...CRM_ROLES), getPainter360Profile);
-router.get("/sources", roleMiddleware(...ADMIN_ROLES), getPainterCRMOptions);
+router.get("/sources", roleMiddleware(...CRM_ROLES), getPainterCRMOptions);
 router.get("/assignments", roleMiddleware(...ADMIN_ROLES), getPainterCRMAssignments);
 router.post("/assignments", roleMiddleware(...ADMIN_ROLES), createPainterCRMAssignment);
 router.patch("/assignments/:assignmentId/status", roleMiddleware(...CRM_ROLES), updatePainterCRMAssignmentStatus);
