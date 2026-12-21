@@ -3,14 +3,12 @@ const RewardTransaction = require("../../models/superadmin/RewardTransaction");
 
 const getDealerRewardWallet = async (req, res) => {
   try {
-    const wallet = await RewardWallet.findOne({
-      user: req.user.userId,
-      userType: "DEALER",
-    });
-
-    if (!wallet) {
-      return res.status(404).json({ success: false, message: "Reward wallet not found" });
-    }
+    const user = req.user.userId;
+    const wallet = await RewardWallet.findOneAndUpdate(
+      { user, userType: "DEALER" },
+      { $setOnInsert: { user, userType: "DEALER" } },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    );
 
     return res.status(200).json({ success: true, wallet });
   } catch (error) {

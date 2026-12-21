@@ -1275,9 +1275,8 @@ exports.getStoreSparkClubTasks = async (req, res) => {
       .populate("completedBy", "name userId")
       .sort({ status: 1, dueDate: 1, createdAt: -1 })
       .lean();
-    const scopedStoreIds = filter.storeId
-      ? [String(filter.storeId)]
-      : await getSparkClubStoreScope(req);
+    const scopedStoreIds = filter.storeId?.$in
+      || (filter.storeId ? [String(filter.storeId)] : null);
     const stores = await Store.find({
       isDraft: { $ne: true },
       ...(scopedStoreIds ? { _id: { $in: scopedStoreIds } } : {}),

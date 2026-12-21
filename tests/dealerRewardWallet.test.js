@@ -10,7 +10,7 @@ const { createRedemptionRequest } = require("../controllers/dealer/dealerRewardR
 
 test("dealer wallet and transactions are scoped to the authenticated dealer", async () => {
   const originalSecret = process.env.JWT_SECRET;
-  const originalWallet = RewardWallet.findOne;
+  const originalWalletFindOneAndUpdate = RewardWallet.findOneAndUpdate;
   const originalTransactions = RewardTransaction.find;
   const dealerId = "507f1f77bcf86cd799439011";
   const otherId = "507f1f77bcf86cd799439012";
@@ -23,9 +23,19 @@ test("dealer wallet and transactions are scoped to the authenticated dealer", as
     const listener = app.listen(0, "127.0.0.1", () => resolve(listener));
   });
   try {
-    RewardWallet.findOne = async (filter) => {
+    RewardWallet.findOneAndUpdate = async (filter, update, options) => {
       assert.deepEqual(filter, { user: dealerId, userType: "DEALER" });
-      return { currentPoints: 4 };
+      assert.deepEqual(update, { $setOnInsert: { user: dealerId, userType: "DEALER" } });
+      assert.deepEqual(options, { new: true, upsert: true, setDefaultsOnInsert: true });
+      return {
+        user: dealerId,
+        userType: "DEALER",
+        currentPoints: 0,
+        currentCashBalance: 0,
+        lifetimeEarnings: 0,
+        redeemedAmount: 0,
+        pendingRewards: 0,
+      };
     };
     RewardTransaction.find = (filter) => {
       assert.deepEqual(filter, { user: dealerId, userType: "DEALER" });
@@ -39,7 +49,9 @@ test("dealer wallet and transactions are scoped to the authenticated dealer", as
     const otherRole = jwt.sign({ userId: dealerId, role: "PAINTER" }, process.env.JWT_SECRET);
     assert.equal((await fetch(base, { headers: { Authorization: `Bearer ${otherRole}` } })).status, 403);
     const wallet = await fetch(`${base}?userId=${otherId}`, { headers });
-    assert.equal((await wallet.json()).wallet.currentPoints, 4);
+    const walletData = await wallet.json();
+    assert.equal(walletData.wallet.currentPoints, 0);
+    assert.equal(walletData.wallet.userType, "DEALER");
     const transactions = await fetch(`${base}/transactions?userId=${otherId}`, { headers });
     assert.equal((await transactions.json()).transactions[0].points, 4);
 
@@ -60,7 +72,7 @@ test("dealer wallet and transactions are scoped to the authenticated dealer", as
     assert.equal(invalidRequest.status, 400);
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-    RewardWallet.findOne = originalWallet;
+    RewardWallet.findOneAndUpdate = originalWalletFindOneAndUpdate;
     RewardTransaction.find = originalTransactions;
     if (originalSecret === undefined) delete process.env.JWT_SECRET;
     else process.env.JWT_SECRET = originalSecret;
