@@ -38,7 +38,7 @@ test("dealer registration validates required documents and contact details", asy
     let res = await run();
     assert.equal(res.code, 400);
     assert.ok(res.body.missingDocuments.includes("aadhaar"));
-    for (const field of ["gstCertificate", "panCard", "aadhaar", "shopPhotograph", "cancelledCheque", "bankPassbook"]) req.files[field] = file(field);
+    for (const field of ["gstCertificate", "panCard", "aadhaar", "shopPhotograph", "bankPassbook"]) req.files[field] = file(field);
     req.body.mobile = "123";
     assert.equal((await run()).code, 400);
     req.body.mobile = "9876543210";
@@ -73,7 +73,7 @@ test("painter registration checks data, documents and ownership", async () => {
       experience: "1", specialization: "Interior", bankAccountNumber: "123", ifscCode: "ifsc",
     }, files: { aadhaar: file("aadhaar"), profilePhoto: file("photo") } };
     const run = async () => { const res = response(); await createPainterRegistration(req, res); return res; };
-    assert.match((await run()).body.message, /Passbook or Cancelled Cheque/);
+    assert.match((await run()).body.message, /Bank Passbook/);
     req.files.passbook = file("passbook");
     req.body.experience = "1.5";
     assert.equal((await run()).code, 400);

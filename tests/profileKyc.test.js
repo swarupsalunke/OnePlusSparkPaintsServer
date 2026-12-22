@@ -168,6 +168,52 @@ test("Painter KYC submission uses the authenticated Painter and does not change 
   }
 });
 
+test("Approved Painter can update KYC and resubmits it for verification", async () => {
+  const originalUserFindOne = User.findOne;
+  const originalProfileFindOne = PainterProfile.findOne;
+  const painterId = new mongoose.Types.ObjectId();
+  const user = {
+    role: "PAINTER",
+    status: "ACTIVE",
+    kycStatus: "APPROVED",
+    kyc: {
+      aadhaarImage: "existing-aadhaar",
+      profilePhoto: "existing-photo",
+      bankPassbook: "existing-passbook",
+    },
+    save: async () => {},
+  };
+  const profile = { profileImage: "existing-photo", save: async () => {} };
+  User.findOne = async () => user;
+  PainterProfile.findOne = async () => profile;
+
+  try {
+    const res = response();
+    await painterController.submitMyKyc({
+      user: { userId: painterId },
+      body: {
+        aadhaarNumber: "123456789012",
+        accountHolder: "Updated Painter",
+        bankName: "HDFC Bank",
+        bankAccountNumber: "1234567890",
+        ifscCode: "HDFC0001234",
+      },
+      files: {},
+    }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.kycStatus, "PENDING");
+    assert.equal(user.kycStatus, "PENDING");
+    assert.equal(user.kyc.accountHolder, "Updated Painter");
+    assert.equal(user.kyc.aadhaarImage, "existing-aadhaar");
+    assert.equal(user.kyc.profilePhoto, "existing-photo");
+    assert.equal(user.kyc.bankPassbook, "existing-passbook");
+  } finally {
+    User.findOne = originalUserFindOne;
+    PainterProfile.findOne = originalProfileFindOne;
+  }
+});
+
 test("Painter 360 profile denies a Dealer access to a Painter outside their registration channel", async () => {
   const originalProfileFind = PainterProfile.find;
   const painterId = new mongoose.Types.ObjectId();
@@ -518,6 +564,7 @@ test("Dealer KYC allows missing PAN and GST details but requires its mandatory d
     assert.deepEqual(res.body.missingDocuments, ["Bank Passbook"]);
     assert.equal(saved, false);
 
+    delete files.cancelledCheque;
     files.bankPassbook = [{ path: "passbook-file" }];
     const submitted = response();
     await dealerController.submitDealerKyc({
@@ -532,7 +579,46 @@ test("Dealer KYC allows missing PAN and GST details but requires its mandatory d
     assert.equal(submitted.statusCode, 200);
     assert.equal(dealer.kycStatus, "PENDING");
     assert.equal(dealer.kyc.bankPassbook, "passbook-file");
+    assert.equal(dealer.kyc.cancelledChequeImage, undefined);
     assert.equal(saved, true);
+  } finally {
+    User.findOne = originalUserFindOne;
+  }
+});
+
+test("Approved Dealer can update KYC and resubmits it for approval", async () => {
+  const originalUserFindOne = User.findOne;
+  const dealerId = new mongoose.Types.ObjectId();
+  const dealer = {
+    role: "DEALER",
+    kycStatus: "APPROVED",
+    kyc: {
+      aadhaarImage: "existing-aadhaar",
+      shopPhotograph: "existing-shop-photo",
+      bankPassbook: "existing-passbook",
+    },
+    save: async () => {},
+  };
+  User.findOne = async () => dealer;
+
+  try {
+    const res = response();
+    await dealerController.submitDealerKyc({
+      user: { userId: dealerId },
+      body: {
+        aadhaarNumber: "123456789012",
+        bankAccountNumber: "1234567890",
+        ifscCode: "HDFC0001234",
+      },
+      files: {},
+    }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.kycStatus, "PENDING");
+    assert.equal(dealer.kycStatus, "PENDING");
+    assert.equal(dealer.kyc.aadhaarImage, "existing-aadhaar");
+    assert.equal(dealer.kyc.shopPhotograph, "existing-shop-photo");
+    assert.equal(dealer.kyc.bankPassbook, "existing-passbook");
   } finally {
     User.findOne = originalUserFindOne;
   }

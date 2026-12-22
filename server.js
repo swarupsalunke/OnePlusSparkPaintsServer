@@ -10,6 +10,7 @@ const User = require("./models/superadmin/User");
 const Conversation = require("./models/superadmin/Conversation");
 
 const connectDB = require("./config/db");
+const { seedSparkClubDefaults } = require("./utils/sparkClubDefaults");
 // superadmin
 const authRoutes = require("./routes/superadmin/authRoutes");
 const userRoutes = require("./routes/superadmin/userRoutes");
@@ -306,7 +307,14 @@ app.use(
 app.use(cors());
 app.use(express.json());
 
-connectDB();
+connectDB().then(async () => {
+  try {
+    await seedSparkClubDefaults();
+    console.log("Spark Club default tiers and point rules synchronized");
+  } catch (error) {
+    console.error("Spark Club default synchronization failed:", error.message);
+  }
+});
 
 // superadmin
 app.use("/api/auth", authRoutes);

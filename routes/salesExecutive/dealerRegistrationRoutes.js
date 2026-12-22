@@ -21,7 +21,6 @@ const uploadDocuments = registrationUpload([
     { name: "aadhaar", maxCount: 1 },
     { name: "shopPhotograph", maxCount: 1 },
     { name: "businessLicence", maxCount: 1 },
-    { name: "cancelledCheque", maxCount: 1 },
     { name: "bankPassbook", maxCount: 1 },
   ]);
 

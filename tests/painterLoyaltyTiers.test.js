@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { getPainterTierState } = require("../utils/painterLoyaltyTiers");
+const { PAINTER_TIERS, DIRECT_CASH_REWARD_CHART, VOICE_OF_PAINTER_MILESTONES } = require("../utils/sparkClubDefaults");
 
 const tiers = [
   { tierName: "Spark Start", level: 1, minPoints: 0, maxPoints: 499 },
@@ -39,4 +40,19 @@ test("painter tier state handles the highest and empty tier lists", () => {
   assert.equal(highestTierState.achievementPercentage, 100);
   assert.equal(emptyState.currentTier, null);
   assert.equal(emptyState.nextTier, null);
+});
+
+test("Spark Club defaults match the client chart tiers and reward counts", () => {
+  assert.equal(PAINTER_TIERS[0].tierName, "Spark Club");
+  assert.equal(PAINTER_TIERS[0].minPoints, 1001);
+  assert.equal(PAINTER_TIERS[0].cashReward, 800);
+  assert.equal(PAINTER_TIERS.at(-1).maxPoints, 200000);
+  assert.equal(PAINTER_TIERS.at(-1).cashReward, 50000);
+  assert.equal(DIRECT_CASH_REWARD_CHART.find((item) => item.product === "Interior Primer").cash20L, 50);
+  assert.equal(DIRECT_CASH_REWARD_CHART.find((item) => item.product === "Acrylic Interior Primer").cash10L, 50);
+  assert.equal(DIRECT_CASH_REWARD_CHART.find((item) => item.product === "Luxury Emulsion").cash20L, 250);
+  assert.deepEqual(
+    VOICE_OF_PAINTER_MILESTONES.map((item) => item.feedbackCount),
+    [5, 25, 50, 100, 250]
+  );
 });

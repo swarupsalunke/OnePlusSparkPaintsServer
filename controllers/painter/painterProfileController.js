@@ -124,10 +124,6 @@ const submitMyKyc = async (req, res) => {
     if (!user || !profile) {
       return res.status(404).json({ success: false, message: "Painter account or profile not found" });
     }
-    if (user.kycStatus === "APPROVED") {
-      return res.status(409).json({ success: false, message: "KYC is already approved" });
-    }
-
     const uploaded = req.files || {};
     const filePath = (field) => uploaded[field]?.[0]?.path || "";
     const existing = user.kyc?.toObject?.() || user.kyc || {};
@@ -145,14 +141,11 @@ const submitMyKyc = async (req, res) => {
       bankAccountNumber: String(bankAccountNumber).trim(),
       ifscCode: String(ifscCode).trim().toUpperCase(),
       bankPassbook: filePath("bankPassbook") || existing.bankPassbook || "",
-      cancelledChequeImage: filePath("cancelledCheque") || existing.cancelledChequeImage || "",
     };
     const missingDocuments = [];
     if (!nextKyc.aadhaarImage) missingDocuments.push("Aadhaar");
     if (!nextKyc.profilePhoto) missingDocuments.push("Profile Photo");
-    if (!nextKyc.bankPassbook && !nextKyc.cancelledChequeImage) {
-      missingDocuments.push("Bank Passbook or Cancelled Cheque");
-    }
+    if (!nextKyc.bankPassbook) missingDocuments.push("Bank Passbook");
     if (missingDocuments.length) {
       return res.status(400).json({
         success: false,

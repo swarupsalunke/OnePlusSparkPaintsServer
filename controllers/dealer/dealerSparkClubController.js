@@ -88,12 +88,11 @@ const createDealerPainterRegistration = async (req, res) => {
   const profilePhoto = getFileUrl(files.profilePhoto?.[0]);
   const panCard = getFileUrl(files.panCard?.[0]);
   const passbook = getFileUrl(files.passbook?.[0]);
-  const cancelledCheque = getFileUrl(files.cancelledCheque?.[0]);
   if (!aadhaar || !profilePhoto) {
     return res.status(400).json({ success: false, message: "Aadhaar and Profile Photo are required" });
   }
-  if (!passbook && !cancelledCheque) {
-    return res.status(400).json({ success: false, message: "Please upload either Passbook or Cancelled Cheque" });
+  if (!passbook) {
+    return res.status(400).json({ success: false, message: "Please upload a Bank Passbook" });
   }
 
   try {
@@ -146,7 +145,6 @@ const createDealerPainterRegistration = async (req, res) => {
       ifscCode: String(ifscCode).trim().toUpperCase(),
       profilePhoto,
       passbook,
-      cancelledCheque,
       status: "PENDING",
     });
 

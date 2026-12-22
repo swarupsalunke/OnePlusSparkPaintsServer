@@ -18,7 +18,6 @@ const getRegistrationFiles = (files = {}) => ({
   aadhaar: getFileUrl(files.aadhaar?.[0]),
   shopPhotograph: getFileUrl(files.shopPhotograph?.[0]),
   businessLicence: getFileUrl(files.businessLicence?.[0]),
-  cancelledCheque: getFileUrl(files.cancelledCheque?.[0]),
   bankPassbook: getFileUrl(files.bankPassbook?.[0]),
 });
 
@@ -195,7 +194,7 @@ const createDealerRegistration = async (req, res) => {
     const documents = Object.fromEntries(
       Object.entries(uploadedDocuments).map(([field, value]) => [field, value || existing?.[field] || ""])
     );
-    const requiredDocuments = ["gstCertificate", "panCard", "aadhaar", "shopPhotograph", "cancelledCheque", "bankPassbook"];
+    const requiredDocuments = ["gstCertificate", "panCard", "aadhaar", "shopPhotograph", "bankPassbook"];
     const missingDocuments = requiredDocuments.filter((field) => !documents[field]);
     if (missingDocuments.length) {
       return res.status(400).json({ success: false, message: "Required KYC documents are missing", missingDocuments });
@@ -476,7 +475,6 @@ const reviewDealerRegistration = async (req, res) => {
         ["PAN Card", registration.panCard],
         ["Aadhaar", registration.aadhaar],
         ["Shop Photograph", registration.shopPhotograph],
-        ["Cancelled Cheque", registration.cancelledCheque],
         ["Bank Passbook", registration.bankPassbook],
       ];
 
@@ -574,7 +572,7 @@ const reviewDealerRegistration = async (req, res) => {
           panNumber: registration.panNumber,
           panImage: registration.panCard,
           aadhaarImage: registration.aadhaar,
-          cancelledChequeImage: registration.cancelledCheque,
+          bankPassbook: registration.bankPassbook,
           shopActLicenceNumber: "",
         },
 

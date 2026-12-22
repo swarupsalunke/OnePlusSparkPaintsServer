@@ -25,7 +25,6 @@ const uploadDocuments = registrationUpload([
     { name: "panCard", maxCount: 1 },
     { name: "profilePhoto", maxCount: 1 },
     { name: "passbook", maxCount: 1 },
-    { name: "cancelledCheque", maxCount: 1 },
   ]);
 
 router.post("/", uploadDocuments, createPainterRegistration);

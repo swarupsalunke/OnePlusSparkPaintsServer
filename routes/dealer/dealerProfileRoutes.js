@@ -28,7 +28,6 @@ router.post(
     { name: "panCard", maxCount: 1 },
     { name: "gstCertificate", maxCount: 1 },
     { name: "shopPhotograph", maxCount: 1 },
-    { name: "cancelledCheque", maxCount: 1 },
     { name: "bankPassbook", maxCount: 1 },
   ]),
   submitDealerKyc

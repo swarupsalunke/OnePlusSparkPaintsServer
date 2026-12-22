@@ -167,7 +167,6 @@ exports.createPainterRegistration = async (req, res) => {
     const profilePhoto = getFileUrl(files.profilePhoto?.[0]) || existing?.profilePhoto || "";
     const panCard = getFileUrl(files.panCard?.[0]) || existing?.panCard || "";
     const passbook = getFileUrl(files.passbook?.[0]) || existing?.passbook || "";
-    const cancelledCheque = getFileUrl(files.cancelledCheque?.[0]) || existing?.cancelledCheque || "";
 
     if (!aadhaar || !profilePhoto) {
       return res.status(400).json({
@@ -176,10 +175,10 @@ exports.createPainterRegistration = async (req, res) => {
       });
     }
 
-    if (!passbook && !cancelledCheque) {
+    if (!passbook) {
       return res.status(400).json({
         success: false,
-        message: "Please upload either Passbook or Cancelled Cheque.",
+        message: "Please upload a Bank Passbook.",
       });
     }
 
@@ -198,7 +197,6 @@ exports.createPainterRegistration = async (req, res) => {
       ifscCode: String(ifscCode).trim().toUpperCase(),
       profilePhoto,
       passbook,
-      cancelledCheque,
       status: "PENDING",
       registrationSource: {
         type: "SALES_EXECUTIVE",
@@ -437,7 +435,7 @@ exports.reviewPainterRegistration = async (req, res) => {
         !registration.profilePhoto ||
         !registration.bankAccountNumber ||
         !registration.ifscCode ||
-        (!registration.passbook && !registration.cancelledCheque)
+        !registration.passbook
       )
     ) {
       return res.status(400).json({
@@ -502,8 +500,7 @@ exports.reviewPainterRegistration = async (req, res) => {
           panImage: registration.panCard,
           bankAccountNumber: registration.bankAccountNumber,
           ifscCode: registration.ifscCode,
-          cancelledChequeImage:
-            registration.cancelledCheque || registration.passbook,
+          bankPassbook: registration.passbook,
         },
       });
 
@@ -577,7 +574,7 @@ exports.reviewPainterRegistration = async (req, res) => {
             panImage: registration.panCard,
             bankAccountNumber: registration.bankAccountNumber,
             ifscCode: registration.ifscCode,
-            cancelledChequeImage: registration.cancelledCheque || registration.passbook,
+            bankPassbook: registration.passbook,
           };
           painterUser.status = "ACTIVE";
           painterUser.kycStatus = "PENDING";

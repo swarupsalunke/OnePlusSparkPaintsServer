@@ -28,7 +28,6 @@ router.post(
     { name: "profilePhoto", maxCount: 1 },
     { name: "panCard", maxCount: 1 },
     { name: "bankPassbook", maxCount: 1 },
-    { name: "cancelledCheque", maxCount: 1 },
   ]),
   submitMyKyc
 );

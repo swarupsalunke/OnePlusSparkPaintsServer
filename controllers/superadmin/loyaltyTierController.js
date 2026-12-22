@@ -1,5 +1,9 @@
 const LoyaltyTier = require("../../models/superadmin/loyaltyTierModel");
 const LoyaltyTierType = require("../../models/superadmin/loyaltyTierTypeModel");
+const {
+    DIRECT_CASH_REWARD_CHART,
+    VOICE_OF_PAINTER_MILESTONES,
+} = require("../../utils/sparkClubDefaults");
 
 // =====================================================
 // CREATE LOYALTY TIER
@@ -115,6 +119,8 @@ exports.getAllLoyaltyTiers = async (req, res) => {
             success: true,
             count: tiers.length,
             tiers,
+            directCashRewardChart: DIRECT_CASH_REWARD_CHART,
+            voiceOfPainterMilestones: VOICE_OF_PAINTER_MILESTONES,
         });
     } catch (error) {
         return res.status(500).json({

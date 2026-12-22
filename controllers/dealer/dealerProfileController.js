@@ -131,10 +131,6 @@ const submitDealerKyc = async (req, res) => {
     }
     const dealer = await User.findOne({ _id: dealerId, role: "DEALER" });
     if (!dealer) return res.status(404).json({ success: false, message: "Dealer account not found" });
-    if (dealer.kycStatus === "APPROVED") {
-      return res.status(409).json({ success: false, message: "Dealer KYC is already approved" });
-    }
-
     const currentKyc = dealer.kyc?.toObject?.() || dealer.kyc || {};
     const nextKyc = {
       ...currentKyc,
@@ -149,13 +145,11 @@ const submitDealerKyc = async (req, res) => {
       businessLicence: getFileUrl("businessLicence") || currentKyc.businessLicence || "",
       bankAccountNumber: String(bankAccountNumber).trim(),
       ifscCode: String(ifscCode).trim().toUpperCase(),
-      cancelledChequeImage: getFileUrl("cancelledCheque") || currentKyc.cancelledChequeImage || "",
       bankPassbook: getFileUrl("bankPassbook") || currentKyc.bankPassbook || "",
     };
     const requiredDocuments = [
       ["Aadhaar", nextKyc.aadhaarImage],
       ["Shop Photograph", nextKyc.shopPhotograph],
-      ["Cancelled Cheque", nextKyc.cancelledChequeImage],
       ["Bank Passbook", nextKyc.bankPassbook],
     ];
     const missingDocuments = requiredDocuments
