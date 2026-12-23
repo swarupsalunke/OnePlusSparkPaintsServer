@@ -6,8 +6,8 @@ const normalizeProductKey = (name = "") =>
     .trim()
     .replace(/\s+/g, " ");
 
-const normalizePackingSize = (packingSize = "") =>
-  String(packingSize)
+const normalizePackingSize = (packingSize = "") => {
+  const normalized = String(packingSize)
     .trim()
     .toLowerCase()
     .replace(/(\d+(?:\.\d+)?)\s*(?:l|ltr|litre|liter)\b/gi, "$1 ltr")
@@ -15,6 +15,10 @@ const normalizePackingSize = (packingSize = "") =>
     .replace(/[^\w.]+/g, " ")
     .trim()
     .replace(/\s+/g, " ");
+  return /^\d+(?:\.\d+)?$/.test(normalized)
+    ? `${normalized} ltr`
+    : normalized;
+};
 
 const DEFAULT_TOKEN_POINT_CONFIGURATIONS = [
   {

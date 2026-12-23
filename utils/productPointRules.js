@@ -7,7 +7,9 @@ const normalizeProductKey = (name = "") =>
     .replace(/\s+/g, " ");
 
 const getLitreBucket = (packingSize = "") => {
-  const match = String(packingSize).match(/(?:^|\D)(10|20)\s*(?:L|LTR|LITRE|LITER)\b/i);
+  const match = String(packingSize).match(
+    /^(?:\s*)(10|20)(?:\s*(?:L|LTR|LITRE|LITER)\b)?(?:\s*(?:BUCKET|DRUM|CAN))?\s*$/i
+  );
   return match ? `${match[1]}L` : null;
 };
 

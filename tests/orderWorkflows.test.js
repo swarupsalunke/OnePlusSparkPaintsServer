@@ -153,7 +153,7 @@ test("product master create and update preserve variant configuration", async (t
     Product.findByIdAndUpdate = async (_id, value) => { saved = value; return value; };
     const body = {
       productName: "Classic", sku: "CLASSIC", category: "Emulsion", group: "Paints",
-      company: "Brand", packingSize: "1 L", mrp: 100, variantFamily: "Classic", baseType: "White",
+      company: "Brand", packingSize: "1", mrp: 100, variantFamily: "Classic", baseType: "White",
       reservationToken: "a".repeat(64),
     };
     const created = response();
@@ -161,6 +161,7 @@ test("product master create and update preserve variant configuration", async (t
     assert.equal(created.statusCode, 201);
     assert.equal(saved.variantFamily, "Classic");
     assert.equal(saved.baseType, "White");
+    assert.equal(saved.packingSize, "1 LTR");
     const updated = response();
     await updateProduct({ params: { id: "product" }, body: { variantFamily: "Classic", baseType: "Dark" } }, updated);
     assert.equal(updated.statusCode, 200);

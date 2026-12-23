@@ -8,6 +8,17 @@ const ManufacturingBatch = require("../../models/superadmin/ManufacturingBatch")
 const { reserveBusinessId, claimBusinessId, releaseBusinessId } = require("../../utils/businessIds");
 
 const productIdOptions = { namespace: "product", prefix: "PRD", model: Product, field: "sku" };
+const normalizeLitrePackingSize = (value) => {
+  const match = String(value ?? "").trim().match(/^(\d+)(?:\.(\d+))?$/);
+  if (!match) return null;
+
+  const whole = match[1].replace(/^0+(?=\d)/, "");
+  const fraction = (match[2] || "").replace(/0+$/, "");
+  const number = fraction ? `${whole}.${fraction}` : whole;
+  if (!Number.isFinite(Number(number)) || Number(number) <= 0) return null;
+
+  return `${number} LTR`;
+};
 
 const reserveProductId = async (req, res) => {
   try {
@@ -60,6 +71,14 @@ const createProduct = async (req, res) => {
       });
     }
 
+    const normalizedPackingSize = normalizeLitrePackingSize(packingSize);
+    if (!normalizedPackingSize) {
+      return res.status(400).json({
+        success: false,
+        message: "Packing size must be a positive number only; LTR is added automatically",
+      });
+    }
+
     if (
       saleEnabled !== undefined &&
       ![true, false, "true", "false"].includes(saleEnabled)
@@ -99,7 +118,7 @@ const createProduct = async (req, res) => {
       group,
       company: companyName,
       brand: companyName,
-      packingSize,
+      packingSize: normalizedPackingSize,
       variantFamily,
       baseType,
       mrp,
@@ -292,6 +311,17 @@ const updateProduct = async (
       ...req.body,
     };
     delete updateData.sku;
+
+    if (updateData.packingSize !== undefined) {
+      const normalizedPackingSize = normalizeLitrePackingSize(updateData.packingSize);
+      if (!normalizedPackingSize) {
+        return res.status(400).json({
+          success: false,
+          message: "Packing size must be a positive number only; LTR is added automatically",
+        });
+      }
+      updateData.packingSize = normalizedPackingSize;
+    }
 
     if (updateData.baseType !== undefined &&
       !Product.schema.path("baseType").enumValues.includes(updateData.baseType)) {

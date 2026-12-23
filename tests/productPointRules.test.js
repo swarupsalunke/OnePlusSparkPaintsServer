@@ -47,6 +47,8 @@ test("resolves the client chart points for 10L and 20L products", () => {
     ),
     180
   );
+  assert.equal(getLitreBucket("10"), "10L");
+  assert.equal(getLitreBucket("20"), "20L");
 });
 
 test("keeps all six product point chart defaults in sync with the client image", () => {

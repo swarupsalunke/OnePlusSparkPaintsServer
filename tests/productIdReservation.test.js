@@ -29,13 +29,14 @@ test("product SKU is reserved by the backend and cannot be changed on edit", asy
   await reserveProductId({}, reserved);
   const body = {
     productName: "Paint", sku: "MANUAL", category: "Paint", group: "Paints",
-    company: "Brand", packingSize: "1L", mrp: 100, baseType: "White",
+    company: "Brand", packingSize: "1", mrp: 100, baseType: "White",
     reservationToken: reserved.body.reservationToken,
   };
   const saved = response();
   await createProduct({ body }, saved);
   assert.equal(saved.body.product.sku, "PRD008");
   assert.equal(saved.body.product.baseType, "White");
+  assert.equal(saved.body.product.packingSize, "1 LTR");
   const replay = response();
   await createProduct({ body }, replay);
   assert.equal(replay.statusCode, 409);
@@ -46,7 +47,35 @@ test("product SKU is reserved by the backend and cannot be changed on edit", asy
     return { sku: "EXISTING-SKU", ...data };
   });
   const edited = response();
-  await updateProduct({ params: { id: "product" }, body: { sku: "OTHER", productName: "Updated" } }, edited);
+  await updateProduct({
+    params: { id: "product" },
+    body: { sku: "OTHER", productName: "Updated", packingSize: "2.00" },
+  }, edited);
   assert.equal(edited.body.product.sku, "EXISTING-SKU");
+  assert.equal(edited.body.product.packingSize, "2 LTR");
   assert.equal(Object.hasOwn(update, "sku"), false);
+});
+
+test("product packing size accepts positive numeric litres only", async () => {
+  const invalidCreate = response();
+  await createProduct({
+    body: {
+      productName: "Paint",
+      category: "Paint",
+      group: "Paints",
+      company: "Brand",
+      packingSize: "1 LTR",
+      mrp: 100,
+    },
+  }, invalidCreate);
+  assert.equal(invalidCreate.statusCode, 400);
+  assert.match(invalidCreate.body.message, /positive number only/i);
+
+  const invalidUpdate = response();
+  await updateProduct({
+    params: { id: "product" },
+    body: { packingSize: "primer size1" },
+  }, invalidUpdate);
+  assert.equal(invalidUpdate.statusCode, 400);
+  assert.match(invalidUpdate.body.message, /positive number only/i);
 });

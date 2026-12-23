@@ -45,6 +45,20 @@ test("matches configurations against arbitrary Product Management packing sizes"
   );
 });
 
+test("matches numeric product packing sizes to litre-based point configurations", () => {
+  const config = {
+    productKey: "classic interior exterior emulsion",
+    aliases: [],
+    bucketSize: "20 LTR",
+  };
+
+  assert.equal(normalizePackingSize("20"), "20 ltr");
+  assert.equal(
+    findTokenPointConfiguration("Classic Interior/Exterior Emulsion", "20", [config]),
+    config
+  );
+});
+
 test("provides the requested 10L and 20L painter/dealer point defaults", () => {
   assert.deepEqual(
     DEFAULT_TOKEN_POINT_CONFIGURATIONS.map(({ points10, points20 }) => [points10, points20]),
