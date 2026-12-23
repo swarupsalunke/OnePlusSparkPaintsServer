@@ -11,6 +11,10 @@ const Conversation = require("./models/superadmin/Conversation");
 
 const connectDB = require("./config/db");
 const { seedSparkClubDefaults } = require("./utils/sparkClubDefaults");
+const { seedTokenPointConfigurations } = require("./utils/tokenPointConfigurations");
+const TokenPointConfiguration = require("./models/superadmin/TokenPointConfiguration");
+const GeneratedToken = require("./models/superadmin/GeneratedToken");
+const TokenRedemption = require("./models/superadmin/TokenRedemption");
 // superadmin
 const authRoutes = require("./routes/superadmin/authRoutes");
 const userRoutes = require("./routes/superadmin/userRoutes");
@@ -24,6 +28,7 @@ const { startStoreTallySync } = require("./services/storeTallySyncService");
 const orderRoutes = require("./routes/superadmin/orderRoutes");
 const leadRoutes = require("./routes/superadmin/leadRoutes");
 const qrRoutes = require("./routes/superadmin/qrRoutes");
+const tokenManagementRoutes = require("./routes/superadmin/tokenManagementRoutes");
 const rewardRoutes = require("./routes/superadmin/rewardRoutes");
 const schemeRoutes = require("./routes/superadmin/schemeRoutes");
 const financeRoutes = require("./routes/superadmin/financeRoutes");
@@ -70,6 +75,7 @@ const painterProductRoutes = require("./routes/painter/productRoutes");
 const painterRewardRoutes = require("./routes/painter/rewardRoutes");
 const painterNotificationRoutes = require("./routes/painter/notificationRoutes");
 const painterBarcodeScanRoutes = require("./routes/painter/barcodeScanRoutes");
+const painterTokenRedemptionRoutes = require("./routes/painter/tokenRedemptionRoutes");
 const painterManualCodeRoutes = require("./routes/painter/manualCodeRoutes");
 const painterScanHistoryRoutes = require("./routes/painter/scanHistoryRoutes");
 const painterProductVerificationRoutes = require("./routes/painter/productVerificationRoutes");
@@ -161,10 +167,6 @@ const {
 
 const path = require("path");
 dotenv.config();
-
-if (!process.env.JWT_SECRET) {
-  process.env.JWT_SECRET = "oneplus_spark_super_secret_key";
-}
 
 const app = express();
 
@@ -307,15 +309,6 @@ app.use(
 app.use(cors());
 app.use(express.json());
 
-connectDB().then(async () => {
-  try {
-    await seedSparkClubDefaults();
-    console.log("Spark Club default tiers and point rules synchronized");
-  } catch (error) {
-    console.error("Spark Club default synchronization failed:", error.message);
-  }
-});
-
 // superadmin
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
@@ -329,6 +322,7 @@ app.use("/api/orders", orderRoutes);
 app.use("/api/purchase-orders", require("./routes/superadmin/purchaseOrderRoutes"));
 app.use("/api/leads", leadRoutes);
 app.use("/api/qr", qrRoutes);
+app.use("/api/token-management", tokenManagementRoutes);
 app.use("/api/rewards", rewardRoutes);
 app.use("/api/schemes", schemeRoutes);
 app.use("/api/finance", financeRoutes);
@@ -375,6 +369,7 @@ app.use("/api/painter/products", painterProductRoutes);
 app.use("/api/painter/rewards", painterRewardRoutes);
 app.use("/api/painter/notifications", painterNotificationRoutes);
 app.use("/api/painter/barcode-scan", painterBarcodeScanRoutes);
+app.use("/api/painter/tokens", painterTokenRedemptionRoutes);
 app.use("/api/painter/manual-code", painterManualCodeRoutes);
 app.use("/api/painter/scan-history", painterScanHistoryRoutes);
 app.use("/api/painter/product-verification", painterProductVerificationRoutes);
@@ -482,10 +477,61 @@ const PORT = process.env.PORT || 5000;
 
 app.set("io", io);
 
-server.listen(PORT, "0.0.0.0", () => {
-  console.log(`Server running on port ${PORT}`);
+const startServer = async () => {
+  if (!process.env.JWT_SECRET) {
+    const error = new Error("JWT_SECRET environment variable is required");
+    error.code = "MISSING_JWT_SECRET";
+    throw error;
+  }
+  await connectDB();
+  await Promise.all([
+    TokenPointConfiguration.init(),
+    GeneratedToken.init(),
+    TokenRedemption.init(),
+  ]);
+  try {
+    await seedSparkClubDefaults();
+    console.log("Spark Club default tiers and point rules synchronized");
+  } catch (error) {
+    console.error(
+      "Spark Club default synchronization failed:",
+      error.name || "DatabaseError",
+      error.code || ""
+    );
+  }
+  try {
+    await seedTokenPointConfigurations(TokenPointConfiguration);
+    console.log("Token point configurations synchronized");
+  } catch (error) {
+    console.error(
+      "Token point configuration synchronization failed:",
+      error.name || "DatabaseError",
+      error.code || ""
+    );
+  }
 
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(PORT, "0.0.0.0", () => {
+      server.removeListener("error", reject);
+      resolve();
+    });
+  });
+  console.log(`Server running on port ${PORT}`);
   startBirthdayReminderService();
   startUserInactivityService();
   startStoreTallySync();
+};
+
+startServer().catch(async (error) => {
+  console.error("Backend startup failed:", error.name || "StartupError", error.code || "");
+  try {
+    await mongoose.disconnect();
+  } catch (disconnectError) {
+    console.error(
+      "MongoDB disconnect after startup failure failed:",
+      disconnectError.name || "DatabaseError"
+    );
+  }
+  process.exitCode = 1;
 });

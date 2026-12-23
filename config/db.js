@@ -1,30 +1,19 @@
 const mongoose = require("mongoose");
 
-const DEFAULT_MONGO_URI =
-  "mongodb+srv://jack:181823@cluster0.secm5vp.mongodb.net/CustomerRelationshipManagement?appName=Cluster0";
-
 const connectDB = async () => {
-  let uri = process.env.MONGO_URI || DEFAULT_MONGO_URI;
-
-  if (uri.includes("k1zid2i.mongodb.net")) {
-    console.warn("Configured MONGO_URI uses obsolete cluster host. Falling back to active cluster.");
-    uri = DEFAULT_MONGO_URI;
+  const uri = process.env.MONGO_URI;
+  if (!uri) {
+    const error = new Error("MONGO_URI environment variable is required");
+    error.code = "MISSING_MONGO_URI";
+    throw error;
   }
 
   try {
     await mongoose.connect(uri);
-    console.log("MongoDB Atlas connected successfully");
+    console.log("MongoDB connected successfully");
   } catch (error) {
-    console.error("MongoDB primary connection failed:", error.message);
-    if (uri !== DEFAULT_MONGO_URI) {
-      console.log("Attempting fallback to default MongoDB Atlas cluster...");
-      try {
-        await mongoose.connect(DEFAULT_MONGO_URI);
-        console.log("MongoDB Atlas connected successfully via fallback URI");
-      } catch (fallbackError) {
-        console.error("MongoDB fallback connection failed:", fallbackError.message);
-      }
-    }
+    console.error("MongoDB connection failed:", error.name || "DatabaseError");
+    throw error;
   }
 };
 

@@ -72,7 +72,18 @@ test("order create and update calculate amounts and require existing product SKU
   };
   let saved;
   try {
-    Order.findOne = () => ({ sort: async () => null });
+    Order.findOne = (filter) => filter.orderNumber
+      ? { sort: async () => null }
+      : {
+        lean: async () => ({
+          _id: "order",
+          __v: 0,
+          status: "New",
+          items: payload.items,
+          dealer: payload.dealer,
+          orderType: payload.orderType,
+        }),
+      };
     Order.create = async (value) => { saved = value; return value; };
     Order.findById = () => ({ lean: async () => ({ _id: "order", __v: 0, status: "New", items: payload.items, dealer: payload.dealer, orderType: payload.orderType }) });
     Order.findOneAndUpdate = async (_filter, value) => { saved = value.$set; return saved; };

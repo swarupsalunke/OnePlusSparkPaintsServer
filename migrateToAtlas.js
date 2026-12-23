@@ -45,16 +45,28 @@ const Territory = require("./models/Territory");
 const Beat = require("./models/Beat");
 const Route = require("./models/Route");
 
-const MONGO_URI = process.env.MONGO_URI || "mongodb+srv://guruteckinfo_db_user:SMykXD9yFHv0KkDd@one-plus-spark.k1zid2i.mongodb.net/oneplus_spark?retryWrites=true&w=majority";
+const MONGO_URI = process.env.MONGO_URI;
 
 async function migrateData() {
+  if (!MONGO_URI) {
+    throw new Error("MONGO_URI environment variable is required");
+  }
+  const targetDatabaseName = new URL(MONGO_URI).pathname.replace(/^\/+/, "").split("/")[0];
+  if (
+    process.env.MIGRATION_ALLOW_TARGET_CLEAR !== "true" ||
+    !targetDatabaseName ||
+    process.env.MIGRATION_TARGET_DATABASE !== targetDatabaseName
+  ) {
+    throw new Error(
+      "This migration clears target collections; provide explicit disposable-database confirmation before running"
+    );
+  }
+
   console.log("Connecting to MongoDB Atlas...");
-  console.log("URI:", MONGO_URI.replace(/:([^@]+)@/, ":****@"));
 
   await mongoose.connect(MONGO_URI, {
     serverSelectionTimeoutMS: 10000,
     tls: true,
-    tlsAllowInvalidCertificates: true
   });
   console.log("Connected to MongoDB Atlas successfully!");
 
@@ -502,6 +514,10 @@ async function migrateData() {
 }
 
 migrateData().catch((err) => {
-  console.error("Migration to MongoDB Atlas failed:", err);
+  console.error(
+    "Migration to MongoDB Atlas failed:",
+    err.name || "MigrationError",
+    err.code || ""
+  );
   process.exit(1);
 });

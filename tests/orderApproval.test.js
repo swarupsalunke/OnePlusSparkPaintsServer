@@ -83,9 +83,12 @@ test("stale approval updates fail and legacy completed orders remain unchanged",
 });
 
 test("direct status or approval field changes cannot bypass confirmation", async () => {
-  const original = Order.findById;
+  const originals = { findById: Order.findById, findOne: Order.findOne };
   try {
     Order.findById = () => ({ lean: async () => ({ _id: id, __v: 0, status: "New", items: [] }) });
+    Order.findOne = () => ({
+      lean: async () => ({ _id: id, __v: 0, status: "New", items: [] }),
+    });
     let res = response();
     await createOrder({ body: { status: "Approved" } }, res);
     assert.equal(res.statusCode, 400);
@@ -102,16 +105,22 @@ test("direct status or approval field changes cannot bypass confirmation", async
     await updateOrderStatus({ params: { id }, body: { status: "Processing" } }, res);
     assert.equal(res.statusCode, 409);
   } finally {
-    Order.findById = original;
+    Order.findById = originals.findById;
+    Order.findOne = originals.findOne;
   }
 });
 
 test("material changes invalidate approval before dispatch and are refused after dispatch", async () => {
-  const originals = { findById: Order.findById, update: Order.findOneAndUpdate };
+  const originals = {
+    findById: Order.findById,
+    findOne: Order.findOne,
+    update: Order.findOneAndUpdate,
+  };
   let state = { _id: id, __v: 3, status: "Processing", dealer: id, items: [], approval: { state: "Approved" } };
   let change;
   try {
     Order.findById = () => ({ lean: async () => state });
+    Order.findOne = () => ({ lean: async () => state });
     Order.findOneAndUpdate = async (_filter, update) => { change = update.$set; return state; };
     let res = response();
     await updateOrder({ params: { id }, body: { quotationTerms: { notes: "Changed" } } }, res);
@@ -124,6 +133,7 @@ test("material changes invalidate approval before dispatch and are refused after
     assert.equal(res.statusCode, 409);
   } finally {
     Order.findById = originals.findById;
+    Order.findOne = originals.findOne;
     Order.findOneAndUpdate = originals.update;
   }
 });

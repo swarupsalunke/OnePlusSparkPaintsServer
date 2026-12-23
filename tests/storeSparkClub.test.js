@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const mongoose = require("mongoose");
 const Store = require("../models/superadmin/Store");
+const PainterProfile = require("../models/painter/PainterProfile");
 const StoreSparkClubTask = require("../models/painter/StoreSparkClubTask");
 const StoreSparkClubDailyReport = require("../models/painter/StoreSparkClubDailyReport");
 const controller = require("../controllers/superadmin/painterCRMController");
@@ -21,6 +22,7 @@ const response = () => ({
 
 test("Store task queries and completion are limited to assigned Stores", async () => {
   const originalStoreFind = Store.find;
+  const originalPainterProfileFind = PainterProfile.find;
   const originalTaskFind = StoreSparkClubTask.find;
   const originalTaskFindOne = StoreSparkClubTask.findOne;
   const storeId = new mongoose.Types.ObjectId();
@@ -40,6 +42,10 @@ test("Store task queries and completion are limited to assigned Stores", async (
   Store.find = () => ({
     select() { return this; },
     lean: async () => [{ _id: storeId }],
+  });
+  PainterProfile.find = () => ({
+    select() { return this; },
+    lean: async () => [],
   });
   StoreSparkClubTask.find = (filter) => {
     listFilter = filter;
@@ -76,6 +82,7 @@ test("Store task queries and completion are limited to assigned Stores", async (
     assert.equal(String(taskRecord.statusHistory[0].changedBy), String(managerId));
   } finally {
     Store.find = originalStoreFind;
+    PainterProfile.find = originalPainterProfileFind;
     StoreSparkClubTask.find = originalTaskFind;
     StoreSparkClubTask.findOne = originalTaskFindOne;
   }
