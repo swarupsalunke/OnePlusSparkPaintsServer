@@ -3,7 +3,12 @@ const assert = require("node:assert/strict");
 const Product = require("../models/superadmin/Product");
 const Counter = require("../models/superadmin/BusinessIdCounter");
 const Reservation = require("../models/superadmin/BusinessIdReservation");
-const { reserveProductId, createProduct, updateProduct } = require("../controllers/superadmin/productController");
+const {
+  reserveProductId,
+  reserveProductBarcode,
+  createProduct,
+  updateProduct,
+} = require("../controllers/superadmin/productController");
 
 const response = () => ({
   set() { return this; },
@@ -25,21 +30,49 @@ test("product SKU is reserved by the backend and cannot be changed on edit", asy
     return record;
   });
   t.mock.method(Product, "create", async (product) => product);
+  let barcodeLookups = 0;
+  t.mock.method(Product, "exists", async () =>
+    ++barcodeLookups === 1 ? { _id: "existing-product" } : null
+  );
+  t.mock.method(Reservation, "exists", async () => null);
   const reserved = response();
   await reserveProductId({}, reserved);
+  const reservedBarcode = response();
+  await reserveProductBarcode({}, reservedBarcode);
   const body = {
     productName: "Paint", sku: "MANUAL", category: "Paint", group: "Paints",
-    company: "Brand", packingSize: "1", mrp: 100, baseType: "White",
+    barcode: reservedBarcode.body.barcode,
+    barcodeReservationToken: reservedBarcode.body.reservationToken,
+    packingSize: "1", mrp: 100, baseType: "White",
     reservationToken: reserved.body.reservationToken,
   };
   const saved = response();
   await createProduct({ body }, saved);
   assert.equal(saved.body.product.sku, "PRD008");
   assert.equal(saved.body.product.baseType, "White");
+  assert.equal(saved.body.product.brand, "");
+  assert.equal(saved.body.product.company, "");
+  assert.match(saved.body.product.barcode, /^[A-Z][0-9]-[A-Z][0-9]-[A-Z][0-9]$/);
+  assert.equal(barcodeLookups, 2);
   assert.equal(saved.body.product.packingSize, "1 LTR");
   const replay = response();
   await createProduct({ body }, replay);
   assert.equal(replay.statusCode, 409);
+
+  const manualReservation = response();
+  await reserveProductId({}, manualReservation);
+  const legacyBarcode = "8901234567890";
+  const manualBarcodeProduct = response();
+  await createProduct({
+    body: {
+      ...body,
+      barcode: legacyBarcode,
+      barcodeReservationToken: undefined,
+      reservationToken: manualReservation.body.reservationToken,
+    },
+  }, manualBarcodeProduct);
+  assert.equal(manualBarcodeProduct.body.product.barcode, legacyBarcode);
+  assert.equal(barcodeLookups, 2);
 
   let update;
   t.mock.method(Product, "findByIdAndUpdate", async (_id, data) => {

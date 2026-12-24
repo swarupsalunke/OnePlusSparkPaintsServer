@@ -8,6 +8,7 @@ const { createProduct, updateProduct } = require("../controllers/superadmin/prod
 const Order = require("../models/superadmin/Order");
 const Product = require("../models/superadmin/Product");
 const BusinessIdReservation = require("../models/superadmin/BusinessIdReservation");
+const BusinessIdCounter = require("../models/superadmin/BusinessIdCounter");
 
 const row = {
   orderKey: "A",
@@ -148,6 +149,12 @@ test("product master create and update preserve variant configuration", async (t
   let saved;
   try {
     t.mock.method(BusinessIdReservation, "findOneAndUpdate", async () => ({ value: "PRD001" }));
+    let barcodeSequence = 0;
+    t.mock.method(BusinessIdCounter, "findOneAndUpdate", async () => ({
+      sequence: ++barcodeSequence,
+    }));
+    t.mock.method(Product, "exists", async () => null);
+    t.mock.method(BusinessIdReservation, "exists", async () => null);
     Product.findOne = async () => null;
     Product.create = async (value) => { saved = value; return value; };
     Product.findByIdAndUpdate = async (_id, value) => { saved = value; return value; };
@@ -161,6 +168,7 @@ test("product master create and update preserve variant configuration", async (t
     assert.equal(created.statusCode, 201);
     assert.equal(saved.variantFamily, "Classic");
     assert.equal(saved.baseType, "White");
+    assert.match(saved.barcode, /^[A-Z][0-9]-[A-Z][0-9]-[A-Z][0-9]$/);
     assert.equal(saved.packingSize, "1 LTR");
     const updated = response();
     await updateProduct({ params: { id: "product" }, body: { variantFamily: "Classic", baseType: "Dark" } }, updated);

@@ -5,6 +5,7 @@ const router = express.Router();
 const {
   createProduct,
   reserveProductId,
+  reserveProductBarcode,
   getProducts,
   getProductById,
   getProductStats,
@@ -44,6 +45,13 @@ router.post(
   authMiddleware,
   roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
   reserveProductId
+);
+
+router.post(
+  "/reserve-barcode",
+  authMiddleware,
+  roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"),
+  reserveProductBarcode
 );
 
 router.post(

@@ -25,10 +25,20 @@ const painterBarcodeScanSchema = new mongoose.Schema(
       enum: ["VALID", "INVALID", "DUPLICATE"],
       default: "VALID",
     },
+
+    rewardKey: {
+      type: String,
+      trim: true,
+    },
   },
   {
     timestamps: true,
   }
+);
+
+painterBarcodeScanSchema.index(
+  { rewardKey: 1 },
+  { unique: true, sparse: true }
 );
 
 module.exports = mongoose.model(

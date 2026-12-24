@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const Product = require("../../models/superadmin/Product");
 const InventoryStock = require("../../models/superadmin/InventoryStock");
 const StockMovement = require("../../models/superadmin/StockMovement");
@@ -5,9 +6,68 @@ const Order = require("../../models/superadmin/Order");
 const DealerOrder = require("../../models/dealer/DealerOrder");
 const SalesOrder = require("../../models/salesExecutive/SalesOrder");
 const ManufacturingBatch = require("../../models/superadmin/ManufacturingBatch");
+const BusinessIdCounter = require("../../models/superadmin/BusinessIdCounter");
+const BusinessIdReservation = require("../../models/superadmin/BusinessIdReservation");
 const { reserveBusinessId, claimBusinessId, releaseBusinessId } = require("../../utils/businessIds");
 
 const productIdOptions = { namespace: "product", prefix: "PRD", model: Product, field: "sku" };
+const productBarcodeCounterId = "product-barcode";
+const productBarcodeNamespace = "product-barcode";
+const productBarcodeCapacity = 260 ** 3;
+
+const formatProductBarcode = (sequence) => {
+  let value = sequence - 1;
+  const groups = [];
+
+  for (let index = 0; index < 3; index += 1) {
+    const pair = value % 260;
+    groups.unshift(
+      `${String.fromCharCode(65 + Math.floor(pair / 10))}${pair % 10}`
+    );
+    value = Math.floor(value / 260);
+  }
+
+  return groups.join("-");
+};
+
+const generateProductBarcode = async () => {
+  while (true) {
+    let counter;
+    try {
+      counter = await BusinessIdCounter.findOneAndUpdate(
+        { _id: productBarcodeCounterId },
+        { $inc: { sequence: 1 } },
+        { upsert: true, returnDocument: "after" }
+      );
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      counter = await BusinessIdCounter.findOneAndUpdate(
+        { _id: productBarcodeCounterId },
+        { $inc: { sequence: 1 } },
+        { returnDocument: "after" }
+      );
+    }
+
+    if (
+      !counter ||
+      !Number.isSafeInteger(counter.sequence) ||
+      counter.sequence > productBarcodeCapacity
+    ) {
+      throw new Error("Cannot generate product barcode: code sequence exhausted");
+    }
+
+    const barcode = formatProductBarcode(counter.sequence);
+    const [existingProduct, existingReservation] = await Promise.all([
+      Product.exists({ barcode }),
+      BusinessIdReservation.exists({
+        namespace: productBarcodeNamespace,
+        value: barcode,
+      }),
+    ]);
+    if (!existingProduct && !existingReservation) return barcode;
+  }
+};
+
 const normalizeLitrePackingSize = (value) => {
   const match = String(value ?? "").trim().match(/^(\d+)(?:\.(\d+))?$/);
   if (!match) return null;
@@ -31,13 +91,40 @@ const reserveProductId = async (req, res) => {
   }
 };
 
+const reserveProductBarcode = async (req, res) => {
+  try {
+    const barcode = await generateProductBarcode();
+    const reservationToken = crypto.randomBytes(32).toString("hex");
+    await BusinessIdReservation.create({
+      _id: reservationToken,
+      namespace: productBarcodeNamespace,
+      value: barcode,
+    });
+
+    res.set("Cache-Control", "no-store");
+    return res.status(201).json({
+      success: true,
+      barcode,
+      reservationToken,
+    });
+  } catch (error) {
+    console.error("Reserve product barcode error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to reserve product barcode",
+    });
+  }
+};
+
 const createProduct = async (req, res) => {
   let claimedToken;
+  let claimedBarcodeToken;
   try {
     const {
       productName,
       reservationToken,
       barcode,
+      barcodeReservationToken,
       category,
       subCategory,
       group,
@@ -60,7 +147,6 @@ const createProduct = async (req, res) => {
       !productName ||
       !category ||
       !group ||
-      !companyName ||
       !packingSize ||
       mrp === undefined
     ) {
@@ -105,6 +191,39 @@ const createProduct = async (req, res) => {
     }
     claimedToken = token;
 
+    const submittedBarcode = String(barcode ?? "").trim();
+    let productBarcode = submittedBarcode;
+    if (barcodeReservationToken !== undefined) {
+      if (
+        typeof barcodeReservationToken !== "string" ||
+        !/^[a-f0-9]{64}$/.test(barcodeReservationToken)
+      ) {
+        const error = new Error("Invalid product barcode reservation");
+        error.status = 400;
+        throw error;
+      }
+
+      const barcodeReservation = await claimBusinessId(
+        productBarcodeNamespace,
+        barcodeReservationToken
+      );
+      if (!barcodeReservation) {
+        const error = new Error("Product barcode reservation is unavailable");
+        error.status = 409;
+        throw error;
+      }
+      claimedBarcodeToken = barcodeReservationToken;
+
+      if (submittedBarcode && submittedBarcode !== barcodeReservation.value) {
+        const error = new Error("Product barcode does not match its reservation");
+        error.status = 400;
+        throw error;
+      }
+      productBarcode = barcodeReservation.value;
+    } else if (!productBarcode) {
+      productBarcode = await generateProductBarcode();
+    }
+
     // Product image
     const image = req.file?.path || "";
 
@@ -112,7 +231,7 @@ const createProduct = async (req, res) => {
     const product = await Product.create({
       productName,
       sku: reservation.value,
-      barcode,
+      barcode: productBarcode,
       category,
       subCategory,
       group,
@@ -138,6 +257,7 @@ const createProduct = async (req, res) => {
       image,
     });
     claimedToken = undefined;
+    claimedBarcodeToken = undefined;
 
     res.status(201).json({
       success: true,
@@ -152,12 +272,19 @@ const createProduct = async (req, res) => {
         console.error("Release product ID reservation error:", releaseError);
       }
     }
+    if (claimedBarcodeToken) {
+      try {
+        await releaseBusinessId(productBarcodeNamespace, claimedBarcodeToken);
+      } catch (releaseError) {
+        console.error("Release product barcode reservation error:", releaseError);
+      }
+    }
     console.error(
       "Create product error:",
       error
     );
 
-    res.status(500).json({
+    res.status(error.status || 500).json({
       success: false,
       message: "Failed to create product",
       error: error.message,
@@ -723,6 +850,7 @@ const deleteProduct = async (
 
 module.exports = {
   reserveProductId,
+  reserveProductBarcode,
   createProduct,
   getProducts,
   getProductById,
