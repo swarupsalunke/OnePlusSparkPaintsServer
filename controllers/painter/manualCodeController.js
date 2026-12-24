@@ -3,6 +3,7 @@ const PainterBarcodeScan = require("../../models/painter/PainterBarcodeScan");
 const QR = require("../../models/superadmin/QR");
 const RewardTransaction = require("../../models/superadmin/RewardTransaction");
 const RewardWallet = require("../../models/superadmin/RewardWallet");
+const { creditPainterTierRewards } = require("../../utils/painterTierRewardService");
 
 const createVerificationAttempt = async (painterId, code, status) => {
   const [verification, scan] = await Promise.all([
@@ -200,6 +201,7 @@ const verifyManualCode = async (req, res) => {
 
       await rewardWallet.save();
     }
+    await creditPainterTierRewards(painterId);
 
     const { verification, scan } = await createVerificationAttempt(
       painterId,

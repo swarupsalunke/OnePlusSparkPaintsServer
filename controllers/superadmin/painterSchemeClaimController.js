@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const PainterSchemeClaim = require("../../models/painter/PainterSchemeClaim");
 const PainterProfile = require("../../models/painter/PainterProfile");
 const RewardTransaction = require("../../models/superadmin/RewardTransaction");
+const { creditPainterTierRewards } = require("../../utils/painterTierRewardService");
 const RewardWallet = require("../../models/superadmin/RewardWallet");
 const User = require("../../models/superadmin/User");
 
@@ -185,6 +186,13 @@ exports.reviewPainterSchemeClaim = async (req, res) => {
       await claim.save({ session });
       reviewedClaim = claim;
     });
+
+    if (
+      action === "APPROVE" &&
+      reviewedClaim.rewardType === "POINTS"
+    ) {
+      await creditPainterTierRewards(reviewedClaim.painter);
+    }
 
     return res.status(200).json({
       success: true,

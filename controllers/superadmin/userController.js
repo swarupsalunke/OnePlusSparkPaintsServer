@@ -12,6 +12,7 @@ const RewardTransaction = require("../../models/superadmin/RewardTransaction");
 const PainterProfile = require("../../models/painter/PainterProfile");
 const DealerRegistration = require("../../models/salesExecutive/DealerRegistration");
 const PainterRegistration = require("../../models/salesExecutive/PainterRegistration");
+const { creditPainterTierRewards } = require("../../utils/painterTierRewardService");
 const {
   getStoreAccessFilter,
   STORE_MANAGER_ROLES,
@@ -1422,6 +1423,10 @@ const approveKyc = async (req, res) => {
     }
 
     await user.save();
+
+    if (user.role === "PAINTER") {
+      await creditPainterTierRewards(user._id);
+    }
 
     const userResponse = user.toObject();
 

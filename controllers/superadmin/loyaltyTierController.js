@@ -5,6 +5,37 @@ const {
     VOICE_OF_PAINTER_MILESTONES,
 } = require("../../utils/sparkClubDefaults");
 
+const normalizeTierRequestBody = (req) => {
+    const body = { ...req.body };
+    for (const key of ["effectiveFrom", "effectiveTo"]) {
+        if (body[key] === "") body[key] = null;
+    }
+    for (const key of ["benefits", "qualificationRules"]) {
+        if (typeof body[key] === "string") {
+            try {
+                body[key] = JSON.parse(body[key]);
+            } catch {
+                const error = new Error(`Invalid ${key} value`);
+                error.statusCode = 400;
+                throw error;
+            }
+        }
+    }
+    body.applicableTo = ["PAINTER"];
+    if (req.file?.path) body.giftImageUrl = req.file.path;
+    return body;
+};
+
+const hasOverlappingPainterSlab = (minPoints, maxPoints, excludeId) => {
+    const filter = {
+        applicableTo: "PAINTER",
+        minPoints: { $lte: Number(maxPoints) },
+        maxPoints: { $gte: Number(minPoints) },
+    };
+    if (excludeId) filter._id = { $ne: excludeId };
+    return LoyaltyTier.exists(filter);
+};
+
 // =====================================================
 // CREATE LOYALTY TIER
 // =====================================================
@@ -12,11 +43,11 @@ const {
 
 exports.createLoyaltyTier = async (req, res) => {
     try {
+        const body = normalizeTierRequestBody(req);
         const {
             tierName,
             level,
             tierType,
-            applicableTo,
             minPurchase,
             rewardPointsMultiplier,
             cashbackPercentage,
@@ -30,7 +61,8 @@ exports.createLoyaltyTier = async (req, res) => {
             maxPoints,
             cashReward,
             giftReward,
-        } = req.body;
+            giftImageUrl,
+        } = body;
 
         // Required field validation
         if (!tierName || !tierName.trim() || !level) {
@@ -55,6 +87,7 @@ exports.createLoyaltyTier = async (req, res) => {
 
         // Check duplicate tier name and point range
         const existingTier = await LoyaltyTier.findOne({
+            applicableTo: "PAINTER",
             tierName: {
                 $regex: `^${tierName.trim()}$`,
                 $options: "i",
@@ -70,12 +103,18 @@ exports.createLoyaltyTier = async (req, res) => {
             });
         }
 
+        if (await hasOverlappingPainterSlab(minPoints, maxPoints)) {
+            return res.status(409).json({
+                success: false,
+                message: "Painter tier point ranges cannot overlap",
+            });
+        }
+
         // Create loyalty tier
         const tier = await LoyaltyTier.create({
             tierName: tierName.trim(),
             level: Number(level),
             tierType,
-            applicableTo,
             minPurchase,
             rewardPointsMultiplier,
             cashbackPercentage,
@@ -89,6 +128,8 @@ exports.createLoyaltyTier = async (req, res) => {
             maxPoints: Number(maxPoints),
             cashReward: Number(cashReward) || 0,
             giftReward: giftReward || "-",
+            giftImageUrl: giftImageUrl || "",
+            applicableTo: ["PAINTER"],
         });
 
         return res.status(201).json({
@@ -98,6 +139,12 @@ exports.createLoyaltyTier = async (req, res) => {
         });
 
     } catch (error) {
+        if (error.statusCode === 400) {
+            return res.status(400).json({
+                success: false,
+                message: error.message,
+            });
+        }
         return res.status(500).json({
             success: false,
             message: "Failed to create loyalty tier",
@@ -113,7 +160,7 @@ exports.createLoyaltyTier = async (req, res) => {
 
 exports.getAllLoyaltyTiers = async (req, res) => {
     try {
-        const tiers = await LoyaltyTier.find().sort({ level: 1 });
+        const tiers = await LoyaltyTier.find({ applicableTo: "PAINTER" }).sort({ level: 1 });
 
         return res.status(200).json({
             success: true,
@@ -137,7 +184,10 @@ exports.getAllLoyaltyTiers = async (req, res) => {
 
 exports.getLoyaltyTierById = async (req, res) => {
     try {
-        const tier = await LoyaltyTier.findById(req.params.id);
+        const tier = await LoyaltyTier.findOne({
+            _id: req.params.id,
+            applicableTo: "PAINTER",
+        });
 
         if (!tier) {
             return res.status(404).json({
@@ -166,14 +216,18 @@ exports.getLoyaltyTierById = async (req, res) => {
 
 exports.updateLoyaltyTier = async (req, res) => {
     try {
+        const body = normalizeTierRequestBody(req);
         const {
             tierName,
             minPoints,
             maxPoints,
-        } = req.body;
+        } = body;
 
         // Find existing tier
-        const currentTier = await LoyaltyTier.findById(req.params.id);
+        const currentTier = await LoyaltyTier.findOne({
+            _id: req.params.id,
+            applicableTo: "PAINTER",
+        });
 
         if (!currentTier) {
             return res.status(404).json({
@@ -200,6 +254,7 @@ exports.updateLoyaltyTier = async (req, res) => {
         // Check duplicate tier name and point range
         const existingTier = await LoyaltyTier.findOne({
             _id: { $ne: req.params.id },
+            applicableTo: "PAINTER",
             tierName: {
                 $regex: `^${updatedTierName.trim()}$`,
                 $options: "i",
@@ -215,16 +270,31 @@ exports.updateLoyaltyTier = async (req, res) => {
             });
         }
 
+        if (
+            await hasOverlappingPainterSlab(
+                updatedMinPoints,
+                updatedMaxPoints,
+                req.params.id
+            )
+        ) {
+            return res.status(409).json({
+                success: false,
+                message: "Painter tier point ranges cannot overlap",
+            });
+        }
+
         // Update tier
         const tier = await LoyaltyTier.findByIdAndUpdate(
             req.params.id,
             {
-                ...req.body,
+                ...body,
                 tierName: updatedTierName.trim(),
                 minPoints: Number(updatedMinPoints),
                 maxPoints: Number(updatedMaxPoints),
-                cashReward: Number(req.body.cashReward ?? currentTier.cashReward) || 0,
-                giftReward: req.body.giftReward ?? currentTier.giftReward,
+                cashReward: Number(body.cashReward ?? currentTier.cashReward) || 0,
+                giftReward: body.giftReward ?? currentTier.giftReward,
+                giftImageUrl: body.giftImageUrl ?? currentTier.giftImageUrl ?? "",
+                applicableTo: ["PAINTER"],
             },
             {
                 returnDocument: "after",
@@ -239,6 +309,12 @@ exports.updateLoyaltyTier = async (req, res) => {
         });
 
     } catch (error) {
+        if (error.statusCode === 400) {
+            return res.status(400).json({
+                success: false,
+                message: error.message,
+            });
+        }
         return res.status(500).json({
             success: false,
             message: "Failed to update loyalty tier",
@@ -256,8 +332,8 @@ exports.updateLoyaltyTierStatus = async (req, res) => {
     try {
         const { status } = req.body;
 
-        const tier = await LoyaltyTier.findByIdAndUpdate(
-            req.params.id,
+        const tier = await LoyaltyTier.findOneAndUpdate(
+            { _id: req.params.id, applicableTo: "PAINTER" },
             { status },
             {
                 returnDocument: "after",
@@ -292,7 +368,10 @@ exports.updateLoyaltyTierStatus = async (req, res) => {
 
 exports.deleteLoyaltyTier = async (req, res) => {
     try {
-        const tier = await LoyaltyTier.findByIdAndDelete(req.params.id);
+        const tier = await LoyaltyTier.findOneAndDelete({
+            _id: req.params.id,
+            applicableTo: "PAINTER",
+        });
 
         if (!tier) {
             return res.status(404).json({
@@ -320,9 +399,10 @@ exports.deleteLoyaltyTier = async (req, res) => {
 
 exports.getLoyaltyTierStats = async (req, res) => {
     try {
-        const total = await LoyaltyTier.countDocuments();
-        const active = await LoyaltyTier.countDocuments({ status: "ACTIVE" });
-        const inactive = await LoyaltyTier.countDocuments({ status: "INACTIVE" });
+        const filter = { applicableTo: "PAINTER" };
+        const total = await LoyaltyTier.countDocuments(filter);
+        const active = await LoyaltyTier.countDocuments({ ...filter, status: "ACTIVE" });
+        const inactive = await LoyaltyTier.countDocuments({ ...filter, status: "INACTIVE" });
 
         return res.status(200).json({
             success: true,

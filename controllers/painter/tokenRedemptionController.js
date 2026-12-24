@@ -5,6 +5,7 @@ const RewardTransaction = require("../../models/superadmin/RewardTransaction");
 const RewardWallet = require("../../models/superadmin/RewardWallet");
 const TokenRedemption = require("../../models/superadmin/TokenRedemption");
 const User = require("../../models/superadmin/User");
+const { creditPainterTierRewards } = require("../../utils/painterTierRewardService");
 
 const redemptionError = (status, message, scanStatus = "INVALID") => {
   const error = new Error(message);
@@ -214,6 +215,8 @@ const redeemToken = async (req, res) => {
         },
       };
     });
+
+    await creditPainterTierRewards(painter._id);
 
     return res.status(200).json({
       success: true,

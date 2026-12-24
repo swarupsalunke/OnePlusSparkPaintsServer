@@ -3,6 +3,22 @@ const ProductPointRule = require("../models/superadmin/ProductPointRule");
 
 const PAINTER_TIERS = [
   { tierName: "Spark Club", level: 1, minPoints: 1001, maxPoints: 2499, cashReward: 800, giftReward: "Watch" },
+  { tierName: "Spark Club", level: 2, minPoints: 2500, maxPoints: 4999, cashReward: 1000, giftReward: "-" },
+  { tierName: "Active Painter", level: 3, minPoints: 5000, maxPoints: 7500, cashReward: 1500, giftReward: "Mini TV Speaker" },
+  { tierName: "Active Painter", level: 4, minPoints: 7501, maxPoints: 9999, cashReward: 2500, giftReward: "-" },
+  { tierName: "Spark Icon", level: 5, minPoints: 10000, maxPoints: 14999, cashReward: 3500, giftReward: "Putty Mixer Machine" },
+  { tierName: "Spark Icon", level: 6, minPoints: 15000, maxPoints: 19999, cashReward: 5000, giftReward: "-" },
+  { tierName: "Spark Champion", level: 7, minPoints: 20000, maxPoints: 29999, cashReward: 7000, giftReward: "Sanding Machine" },
+  { tierName: "Spark Champion", level: 8, minPoints: 30000, maxPoints: 44999, cashReward: 10000, giftReward: "-" },
+  { tierName: "One Plus Warrior", level: 9, minPoints: 45000, maxPoints: 59999, cashReward: 15000, giftReward: "Branded 43-inch Smart LED TV" },
+  { tierName: "One Plus Warrior", level: 10, minPoints: 60000, maxPoints: 74999, cashReward: 20000, giftReward: "-" },
+  { tierName: "One Plus Hero", level: 11, minPoints: 75000, maxPoints: 99999, cashReward: 25000, giftReward: "Branded Fridge / Washing Machine" },
+  { tierName: "Spark Legend", level: 12, minPoints: 100000, maxPoints: 149999, cashReward: 30000, giftReward: "Domestic Trip - 1 Person" },
+  { tierName: "One Plus Lifetime Legend", level: 13, minPoints: 150000, maxPoints: 200000, cashReward: 50000, giftReward: "International Trip - 1 person" },
+];
+
+const LEGACY_PAINTER_TIERS = [
+  { tierName: "Spark Club", level: 1, minPoints: 1001, maxPoints: 2499, cashReward: 800, giftReward: "Watch" },
   { tierName: "Active Painter", level: 2, minPoints: 2500, maxPoints: 4999, cashReward: 1000, giftReward: "-" },
   { tierName: "Spark Icon", level: 3, minPoints: 5000, maxPoints: 7500, cashReward: 1500, giftReward: "Mini TV Speaker" },
   { tierName: "Spark Champion", level: 4, minPoints: 7501, maxPoints: 9999, cashReward: 2500, giftReward: "-" },
@@ -27,15 +43,44 @@ const PRODUCT_POINT_RULES = [
 ];
 
 const seedSparkClubDefaults = async () => {
-  for (const tier of PAINTER_TIERS) {
+  for (const [index, tier] of PAINTER_TIERS.entries()) {
+    const legacy = LEGACY_PAINTER_TIERS[index];
     await LoyaltyTier.updateOne(
-      { tierName: tier.tierName, level: tier.level, applicableTo: "PAINTER" },
+      {
+        level: legacy.level,
+        tierName: legacy.tierName,
+        tierType: "SPARK_CLUB",
+        applicableTo: "PAINTER",
+        minPoints: legacy.minPoints,
+        maxPoints: legacy.maxPoints,
+        cashReward: legacy.cashReward,
+        giftReward: legacy.giftReward,
+      },
+      {
+        $set: {
+          ...tier,
+          applicableTo: ["PAINTER"],
+          effectiveFrom: new Date("2025-10-01T00:00:00.000Z"),
+          effectiveTo: new Date("2027-03-31T23:59:59.999Z"),
+        }
+      }
+    );
+
+    await LoyaltyTier.updateOne(
+      {
+        tierName: tier.tierName,
+        level: tier.level,
+        tierType: "SPARK_CLUB",
+        applicableTo: "PAINTER",
+      },
       {
         $setOnInsert: {
           ...tier,
           tierType: "SPARK_CLUB",
           applicableTo: ["PAINTER"],
           status: "ACTIVE",
+          effectiveFrom: new Date("2025-10-01T00:00:00.000Z"),
+          effectiveTo: new Date("2027-03-31T23:59:59.999Z"),
           benefits: {},
           qualificationRules: {},
         },
@@ -43,6 +88,11 @@ const seedSparkClubDefaults = async () => {
       { upsert: true }
     );
   }
+
+  await LoyaltyTier.updateMany(
+    { applicableTo: "PAINTER" },
+    { $set: { applicableTo: ["PAINTER"] } }
+  );
 
   for (const [productKey, productName, points10L, points20L] of PRODUCT_POINT_RULES) {
     await ProductPointRule.updateOne(
@@ -95,5 +145,6 @@ module.exports = {
   DIRECT_CASH_REWARD_CHART,
   VOICE_OF_PAINTER_MILESTONES,
   PAINTER_TIERS,
+  LEGACY_PAINTER_TIERS,
   PRODUCT_POINT_RULES,
 };

@@ -38,6 +38,12 @@ giftReward: {
   trim: true,
 },
 
+giftImageUrl: {
+  type: String,
+  default: "",
+  trim: true,
+},
+
     tierType: {
       type: String,
       default: "STANDARD",
@@ -46,7 +52,8 @@ giftReward: {
 
     applicableTo: {
       type: [String],
-      default: ["DEALER", "PAINTER", "RETAILER"],
+      enum: ["PAINTER"],
+      default: ["PAINTER"],
     },
 
     minPurchase: {

@@ -73,9 +73,22 @@ const rewardTransactionSchema = new mongoose.Schema(
       unique: true,
       sparse: true,
     },
+
+    loyaltyTier: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "LoyaltyTier",
+    },
   },
   {
     timestamps: true,
+  }
+);
+
+rewardTransactionSchema.index(
+  { user: 1, loyaltyTier: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { loyaltyTier: { $type: "objectId" } },
   }
 );
 

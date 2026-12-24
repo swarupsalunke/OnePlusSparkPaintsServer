@@ -1,12 +1,25 @@
 const LoyaltyTier = require("../models/superadmin/loyaltyTierModel");
 
-const getActivePainterTiers = () =>
-  LoyaltyTier.find({
+const getActivePainterTiers = (session) => {
+  const now = new Date();
+  const query = LoyaltyTier.find({
     applicableTo: "PAINTER",
     status: "ACTIVE",
-  })
-    .sort({ level: 1 })
-    .lean();
+    $and: [
+      { $or: [{ effectiveFrom: null }, { effectiveFrom: { $lte: now } }] },
+      { $or: [{ effectiveTo: null }, { effectiveTo: { $gte: now } }] },
+    ],
+  }).sort({ level: 1 });
+  if (session && typeof query.session === "function") query.session(session);
+  return query.lean();
+};
+
+const getPainterTierRewardsDue = (tiers, points) =>
+  tiers.filter(
+    (tier) =>
+      Number(points) >= Number(tier.minPoints || 0) &&
+      Number(tier.cashReward || 0) > 0
+  );
 
 const getPainterTierState = (tiers, currentPoints = 0) => {
   const points = Number(currentPoints) || 0;
@@ -48,5 +61,6 @@ const getPainterTierState = (tiers, currentPoints = 0) => {
 
 module.exports = {
   getActivePainterTiers,
+  getPainterTierRewardsDue,
   getPainterTierState,
 };

@@ -1,8 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const DealerOrder = require("../models/dealer/DealerOrder");
 const LoyaltyTier = require("../models/superadmin/loyaltyTierModel");
-const { getDealerLoyaltyTier } = require("../controllers/dealer/dealerLoyaltyTierController");
 const express = require("express");
 const jwt = require("jsonwebtoken");
 const loyaltyTierRoutes = require("../routes/superadmin/loyaltyTierRoutes");
@@ -10,74 +8,6 @@ const loyaltyTierRoutes = require("../routes/superadmin/loyaltyTierRoutes");
 const response = () => ({
   status(code) { this.statusCode = code; return this; },
   json(body) { this.body = body; return this; },
-});
-
-test("dealer tier uses configured purchase thresholds without assigning unearned tiers", async () => {
-  const findOrders = DealerOrder.find;
-  const findTiers = LoyaltyTier.find;
-  let purchase = 0;
-  let tiers = [];
-  try {
-    DealerOrder.find = (filter) => {
-      assert.deepEqual(filter, { dealer: "dealer-1", status: { $ne: "Cancelled" } });
-      return { select: async () => [{ totalAmount: purchase }] };
-    };
-    LoyaltyTier.find = (filter) => {
-      assert.equal(filter.applicableTo, "DEALER");
-      assert.equal(filter.status, "ACTIVE");
-      assert.equal(filter.$and.length, 2);
-      assert.ok(filter.$and[0].$or[1].effectiveFrom.$lte instanceof Date);
-      assert.ok(filter.$and[1].$or[1].effectiveTo.$gte instanceof Date);
-      assert.equal(filter.$and[0].$or[1].effectiveFrom.$lte.getUTCHours(), 23);
-      assert.equal(filter.$and[1].$or[1].effectiveTo.$gte.getUTCHours(), 0);
-      return { sort: async () => tiers };
-    };
-    const invoke = async () => {
-      const res = response();
-      await getDealerLoyaltyTier({ user: { userId: "dealer-1" } }, res);
-      assert.equal(res.statusCode, 200);
-      return res.body.data;
-    };
-
-    const empty = await invoke();
-    assert.equal(empty.tierCount, 0);
-    assert.equal(empty.currentTier, null);
-    assert.equal(empty.nextTier, null);
-    assert.equal(empty.progressPercentage, 0);
-
-    tiers = [
-      { tierName: "Configured Start", level: 1, minPurchase: 100 },
-      { tierName: "Configured Next", level: 2, minPurchase: 300 },
-    ];
-    purchase = 40;
-    const unqualified = await invoke();
-    assert.equal(unqualified.currentTier, null);
-    assert.equal(unqualified.nextTier.tierName, "Configured Start");
-    assert.equal(unqualified.progressPercentage, 40);
-    assert.equal(unqualified.achievementPercentage, 0);
-
-    purchase = 200;
-    const middle = await invoke();
-    assert.equal(middle.currentTier.tierName, "Configured Start");
-    assert.equal(middle.nextTier.tierName, "Configured Next");
-    assert.equal(middle.progressPercentage, 50);
-    assert.equal(middle.achievementPercentage, 100);
-
-    purchase = 300;
-    const highest = await invoke();
-    assert.equal(highest.currentTier.tierName, "Configured Next");
-    assert.equal(highest.nextTier, null);
-    assert.equal(highest.progressPercentage, 100);
-
-    tiers = [{ tierName: "Zero threshold", level: 1, minPurchase: 0 }];
-    purchase = 0;
-    const zero = await invoke();
-    assert.equal(zero.currentTier.tierName, "Zero threshold");
-    assert.equal(zero.achievementPercentage, 100);
-  } finally {
-    DealerOrder.find = findOrders;
-    LoyaltyTier.find = findTiers;
-  }
 });
 
 test("loyalty configuration is restricted to authorised management roles", async () => {

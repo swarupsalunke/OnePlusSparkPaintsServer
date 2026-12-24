@@ -4,6 +4,7 @@ const RewardTransaction = require("../../models/superadmin/RewardTransaction");
 const User = require("../../models/superadmin/User");
 const RedemptionRequest = require("../../models/painter/RedemptionRequest");
 const DealerRewardRedemption = require("../../models/dealer/DealerRewardRedemption");
+const { creditPainterTierRewards } = require("../../utils/painterTierRewardService");
 
 // Get Reward Dashboard
 const getRewardDashboard = async (req, res) => {
@@ -416,6 +417,10 @@ const addPoints = async (req, res) => {
       reference,
     });
 
+    if (user.role === "PAINTER" && status === "COMPLETED") {
+      await creditPainterTierRewards(userId);
+    }
+
     res.status(201).json({
       success: true,
       message: "Points added successfully",
@@ -770,6 +775,13 @@ const releaseReward = async (req, res) => {
 
     await wallet.save();
     await transaction.save();
+
+    if (
+      transaction.rewardType === "POINTS" &&
+      transaction.userType === "PAINTER"
+    ) {
+      await creditPainterTierRewards(transaction.user);
+    }
 
     return res.status(200).json({
       success: true,

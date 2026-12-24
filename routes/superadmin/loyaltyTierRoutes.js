@@ -17,6 +17,7 @@ const {
 } = require("../../controllers/superadmin/productPointController");
 const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
+const giftImageUpload = require("../../middleware/loyaltyTierGiftUpload");
 
 const router = express.Router();
 router.use(authMiddleware, roleMiddleware("SUPER_ADMIN", "DIRECTOR", "MANAGER"));
@@ -47,10 +48,10 @@ router.put(
 // LOYALTY TIER ROUTES
 // =====================================================
 
-router.post("/", createLoyaltyTier);
+router.post("/", giftImageUpload.single("giftImage"), createLoyaltyTier);
 router.get("/", getAllLoyaltyTiers);
 router.get("/:id", getLoyaltyTierById);
-router.put("/:id", updateLoyaltyTier);
+router.put("/:id", giftImageUpload.single("giftImage"), updateLoyaltyTier);
 router.patch("/:id/status", updateLoyaltyTierStatus);
 router.delete("/:id", deleteLoyaltyTier);
 

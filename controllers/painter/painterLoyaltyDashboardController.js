@@ -1,8 +1,13 @@
 const RewardWallet = require("../../models/superadmin/RewardWallet");
+const User = require("../../models/superadmin/User");
 const {
   getActivePainterTiers,
   getPainterTierState,
 } = require("../../utils/painterLoyaltyTiers");
+const {
+  creditPainterTierRewards,
+  isPainterKycEligible,
+} = require("../../utils/painterTierRewardService");
 
 // ==========================================
 // GET PAINTER LOYALTY DASHBOARD
@@ -23,6 +28,15 @@ const getPainterLoyaltyDashboard = async (req, res) => {
       });
     }
 
+    await creditPainterTierRewards(painterId);
+
+    const user = await User.findOne({
+      _id: painterId,
+      role: "PAINTER",
+    })
+      .select("status kycStatus kyc")
+      .lean();
+    const payoutEligible = isPainterKycEligible(user);
     const wallet = await RewardWallet.findOne({
       user: painterId,
       userType: "PAINTER",
@@ -37,11 +51,14 @@ const getPainterLoyaltyDashboard = async (req, res) => {
         success: true,
         loyalty: {
           currentTier: "-",
+          currentTierId: null,
           currentPoints,
           nextTier: "-",
           nextTierTarget: 0,
           achievementPercentage: 0,
           tierProgress: 0,
+          payoutEligible,
+          kycStatus: user?.kycStatus || "NOT_SUBMITTED",
         },
         tiers: [],
       });
@@ -59,11 +76,14 @@ const getPainterLoyaltyDashboard = async (req, res) => {
 
       loyalty: {
         currentTier: currentTier?.tierName || "-",
+        currentTierId: currentTier?._id ? String(currentTier._id) : null,
         currentPoints,
         nextTier: nextTier?.tierName || "-",
         nextTierTarget,
         achievementPercentage,
         tierProgress: achievementPercentage,
+        payoutEligible,
+        kycStatus: user?.kycStatus || "NOT_SUBMITTED",
       },
 
       tiers: tiers.map((tier) => ({
@@ -81,6 +101,9 @@ const getPainterLoyaltyDashboard = async (req, res) => {
         qualificationRules: tier.qualificationRules,
         status: tier.status,
         description: tier.description,
+        cashReward: tier.cashReward,
+        giftReward: tier.giftReward,
+        giftImageUrl: tier.giftImageUrl || "",
       })),
     });
   } catch (error) {
