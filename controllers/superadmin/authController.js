@@ -15,6 +15,15 @@ const normalizeMobile = (value) => String(value || "").replace(/\D/g, "");
 
 const isValidMobile = (mobile) => /^\d{10}$/.test(mobile);
 
+const getPainterStoreFilter = (type, storeId) => ({
+  ...(storeId ? { _id: storeId } : {}),
+  isDraft: { $ne: true },
+  status: "ACTIVE",
+  ownershipType: type === "FRANCHISE"
+    ? "FRANCHISE_OWNED"
+    : { $in: ["COMPANY_OWNED", ""] },
+});
+
 const generateUserId = async () => {
   const lastUser = await User.findOne({ userId: /^USR\d+$/ })
     .sort({ createdAt: -1 })
@@ -30,15 +39,7 @@ const resolvePainterChannel = async (type, channelId) => {
   }
 
   if (type === "STORE" || type === "FRANCHISE") {
-    const filter = {
-      _id: channelId,
-      isDraft: { $ne: true },
-      status: "ACTIVE",
-      ownershipType: type === "FRANCHISE"
-        ? "FRANCHISE_OWNED"
-        : { $in: ["COMPANY_OWNED", ""] },
-    };
-    const store = await Store.findOne(filter)
+    const store = await Store.findOne(getPainterStoreFilter(type, channelId))
       .select("_id storeName storeCode")
       .lean();
     return store
@@ -87,14 +88,7 @@ const getRegistrationChannels = async (req, res) => {
   try {
     let channels = [];
     if (type === "STORE" || type === "FRANCHISE") {
-      const ownershipType = type === "FRANCHISE"
-        ? "FRANCHISE_OWNED"
-        : { $in: ["COMPANY_OWNED", ""] };
-      const stores = await Store.find({
-        isDraft: { $ne: true },
-        status: "ACTIVE",
-        ownershipType,
-      })
+      const stores = await Store.find(getPainterStoreFilter(type))
         .select("_id storeName")
         .sort({ storeName: 1 })
         .lean();

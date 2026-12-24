@@ -467,7 +467,7 @@ async function migrateData() {
 
   await Feedback.create([
     { title: "Superior Coverage of Spark Royale", feedbackType: "PRODUCT_FEEDBACK", painter: "Ramesh Contractor", description: "Spark Royale Emulsion coverage is excellent and shade consistency is perfect.", location: "Aurangabad", status: "RESOLVED", priority: "LOW" },
-    { title: "QR Barcode Scanning Delay in Low Light", feedbackType: "COMPLAINT", painter: "Suresh Pawar", description: "Faced camera delay during barcode QR scanning on low light sites.", location: "Solapur", status: "UNDER_REVIEW", priority: "HIGH" }
+    { title: "QR Barcode Scanning Delay in Low Light", feedbackType: "NEGATIVE", painter: "Suresh Pawar", description: "Faced camera delay during barcode QR scanning on low light sites.", location: "Solapur", status: "UNDER_REVIEW", priority: "HIGH" }
   ]);
 
   const bday = await Birthday.create({ name: "Rahul Deshmukh (Store Owner)", userType: "DEALER", dateOfBirth: new Date("1988-09-20"), mobileNumber: "9876543215", location: "Nashik" });

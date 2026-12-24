@@ -15,6 +15,12 @@ const {
   getProductPointRules,
   saveProductPointRule,
 } = require("../../controllers/superadmin/productPointController");
+const {
+  getLoyaltyTierRewards,
+  createLoyaltyTierReward,
+  updateLoyaltyTierReward,
+  deleteLoyaltyTierReward,
+} = require("../../controllers/superadmin/loyaltyTierRewardController");
 const authMiddleware = require("../../middleware/authMiddleware");
 const roleMiddleware = require("../../middleware/roleMiddleware");
 const giftImageUpload = require("../../middleware/loyaltyTierGiftUpload");
@@ -43,6 +49,11 @@ router.put(
   "/product-points/:productKey",
   saveProductPointRule
 );
+
+router.get("/rewards", getLoyaltyTierRewards);
+router.post("/rewards/:section", createLoyaltyTierReward);
+router.put("/rewards/:section/:id", updateLoyaltyTierReward);
+router.delete("/rewards/:section/:id", deleteLoyaltyTierReward);
 
 // =====================================================
 // LOYALTY TIER ROUTES

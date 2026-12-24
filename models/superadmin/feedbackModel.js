@@ -13,10 +13,8 @@ const feedbackSchema = new mongoose.Schema(
     feedbackType: {
       type: String,
       enum: [
-        "COMPLAINT",
-        "SUGGESTION",
-        "PRODUCT_FEEDBACK",
-        "SERVICE_FEEDBACK",
+        "POSITIVE",
+        "NEGATIVE",
       ],
       required: true,
     },

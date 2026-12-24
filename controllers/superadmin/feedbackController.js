@@ -21,7 +21,13 @@ exports.getPainterSubmissions = async (req, res) => {
           _id: record._id,
           source,
           title: record.title,
-          feedbackType: source === "feedback" ? record.feedbackType : source.toUpperCase(),
+          feedbackType: source === "feedback"
+            ? (record.feedbackType === "COMPLAINT"
+                ? "NEGATIVE"
+                : ["SUGGESTION", "PRODUCT_FEEDBACK", "SERVICE_FEEDBACK"].includes(record.feedbackType)
+                  ? "POSITIVE"
+                  : record.feedbackType)
+            : source.toUpperCase(),
           description: record.description || "",
           painter: record.painter?.name || "Unknown painter",
           location: record.painter?.branch || record.painter?.city || "",
@@ -62,8 +68,18 @@ exports.updatePainterSubmissionStatus = async (req, res) => {
 // Create Feedback
 exports.createFeedback = async (req, res) => {
   try {
-    const { title, feedbackType, description, painter, location, priority } =
+    let { title, feedbackType, description, painter, location, priority } =
       req.body;
+
+    if (["COMPLAINT"].includes(feedbackType)) feedbackType = "NEGATIVE";
+    if (["SUGGESTION", "PRODUCT_FEEDBACK", "SERVICE_FEEDBACK"].includes(feedbackType)) feedbackType = "POSITIVE";
+
+    if (!["POSITIVE", "NEGATIVE"].includes(feedbackType)) {
+      return res.status(400).json({
+        success: false,
+        message: "Feedback type must be Positive or Negative",
+      });
+    }
 
     const feedback = await Feedback.create({
       title,
@@ -186,6 +202,10 @@ exports.getFeedbackById = async (req, res) => {
 exports.updateFeedback = async (req, res) => {
   try {
     const updates = { ...req.body };
+    if (updates.feedbackType === "COMPLAINT") updates.feedbackType = "NEGATIVE";
+    if (["SUGGESTION", "PRODUCT_FEEDBACK", "SERVICE_FEEDBACK"].includes(updates.feedbackType)) {
+      updates.feedbackType = "POSITIVE";
+    }
     for (const field of ["image", "audio", "video"]) {
       if (req.files?.[field]?.[0]) updates[field] = req.files[field][0].path;
     }
@@ -289,20 +309,12 @@ exports.getFeedbackStats = async (req, res) => {
     const resolved = await Feedback.countDocuments({ status: "RESOLVED" });
     const closed = await Feedback.countDocuments({ status: "CLOSED" });
 
-    const complaints = await Feedback.countDocuments({
-      feedbackType: "COMPLAINT",
+    const positive = await Feedback.countDocuments({
+      feedbackType: { $in: ["POSITIVE", "SUGGESTION", "PRODUCT_FEEDBACK", "SERVICE_FEEDBACK"] },
     });
 
-    const suggestions = await Feedback.countDocuments({
-      feedbackType: "SUGGESTION",
-    });
-
-    const productFeedback = await Feedback.countDocuments({
-      feedbackType: "PRODUCT_FEEDBACK",
-    });
-
-    const serviceFeedback = await Feedback.countDocuments({
-      feedbackType: "SERVICE_FEEDBACK",
+    const negative = await Feedback.countDocuments({
+      feedbackType: { $in: ["NEGATIVE", "COMPLAINT"] },
     });
 
     res.status(200).json({
@@ -314,10 +326,8 @@ exports.getFeedbackStats = async (req, res) => {
         underReview,
         resolved,
         closed,
-        complaints,
-        suggestions,
-        productFeedback,
-        serviceFeedback,
+        positive,
+        negative,
       },
     });
   } catch (error) {

@@ -22,6 +22,19 @@ const roleMiddleware = require("../../middleware/roleMiddleware");
 const productUpload = require("../../middleware/productUpload");
 const { requireApprovedDealer } = require("../../middleware/dealerKycAccessMiddleware");
 
+const handleProductImageUpload = (req, res, next) => {
+  productUpload.single("image")(req, res, (error) => {
+    if (!error) return next();
+    if (error.code === "LIMIT_FILE_SIZE") {
+      return res.status(413).json({
+        success: false,
+        message: "Please upload an image that is 10 MB or smaller.",
+      });
+    }
+    return next(error);
+  });
+};
+
 router.get(
   "/attributes",
   authMiddleware,
@@ -62,7 +75,7 @@ router.post(
     "DIRECTOR",
     "MANAGER"
   ),
-  productUpload.single("image"),
+  handleProductImageUpload,
   createProduct,
 );
 
@@ -132,7 +145,7 @@ router.put(
     "DIRECTOR",
     "MANAGER",
   ),
-  productUpload.single("image"),
+  handleProductImageUpload,
   updateProduct,
 );
 

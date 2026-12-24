@@ -92,7 +92,7 @@ test("painter feedback creation and admin status changes use the same complaint 
   };
   PainterFeedback.find = (filter) => ({
     sort() { return this; },
-    select: async () => record && filter.painter === painterId && filter.feedbackType === "COMPLAINT" ? [record] : [],
+    select: async () => record && filter.painter === painterId && filter.feedbackType.$in.includes(record.feedbackType) ? [record] : [],
   });
 
   const app = express();
@@ -107,7 +107,7 @@ test("painter feedback creation and admin status changes use the same complaint 
   try {
     const form = new FormData();
     form.append("title", "Paint issue");
-    form.append("feedbackType", "COMPLAINT");
+    form.append("feedbackType", "NEGATIVE");
     const create = await fetch(`${base}/api/painter/feedback`, {
       method: "POST", headers: { Authorization: `Bearer ${token("PAINTER")}` }, body: form,
     });

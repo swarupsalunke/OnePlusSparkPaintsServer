@@ -34,10 +34,17 @@ const createPainterFeedback = async (req, res) => {
             description,
         } = req.body;
 
-        if (!["COMPLAINT", "SUGGESTION", "PRODUCT_FEEDBACK", "SERVICE_FEEDBACK"].includes(feedbackType)) {
+        const normalizedFeedbackType =
+            feedbackType === "POSITIVE" || ["SUGGESTION", "PRODUCT_FEEDBACK", "SERVICE_FEEDBACK"].includes(feedbackType)
+                ? "POSITIVE"
+                : feedbackType === "NEGATIVE" || feedbackType === "COMPLAINT"
+                    ? "NEGATIVE"
+                    : null;
+
+        if (!normalizedFeedbackType) {
             return res.status(400).json({
                 success: false,
-                message: "Valid feedback type is required",
+                message: "Feedback type must be Positive or Negative",
             });
         }
 
@@ -54,7 +61,7 @@ const createPainterFeedback = async (req, res) => {
 
         const feedback = await PainterFeedback.create({
             painter: painterId,
-            feedbackType,
+            feedbackType: normalizedFeedbackType,
             title: title.trim(),
             description: description?.trim() || "",
             attachments,
@@ -107,7 +114,7 @@ const getPainterComplaints = async (req, res) => {
 
         const complaints = await PainterFeedback.find({
             painter: painterId,
-            feedbackType: "COMPLAINT",
+            feedbackType: { $in: ["NEGATIVE", "COMPLAINT"] },
         })
             .sort({ createdAt: -1 })
             .select("title feedbackType createdAt status");

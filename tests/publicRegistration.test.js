@@ -49,6 +49,7 @@ test("Painter registration maps selected channel to the server's channel code", 
   Store.findOne = (filter) => {
     assert.equal(String(filter._id), String(channelId));
     assert.equal(filter.status, "ACTIVE");
+    assert.deepEqual(filter.ownershipType, { $in: ["COMPANY_OWNED", ""] });
     return { select() { return this; }, lean: async () => store };
   };
   PainterProfile.create = async (data) => { createdProfile = data; };
@@ -170,6 +171,35 @@ test("Registration channel choices expose names and IDs but not channel codes", 
     await authController.getRegistrationChannels({ query: { type: "STORE" } }, res);
     assert.equal(res.statusCode, 200);
     assert.deepEqual(res.body.channels, [{ id: String(storeId), name: "North Store" }]);
+  } finally {
+    Store.find = originalStoreFind;
+  }
+});
+
+test("Franchise registration choices use active, completed franchise stores", async () => {
+  const originalStoreFind = Store.find;
+  const storeId = new mongoose.Types.ObjectId();
+  let storeFilter;
+  Store.find = (filter) => {
+    storeFilter = filter;
+    return {
+      select() { return this; },
+      sort() { return this; },
+      lean: async () => [{ _id: storeId, storeName: "Spark Franchise" }],
+    };
+  };
+
+  try {
+    const res = response();
+    await authController.getRegistrationChannels({ query: { type: "FRANCHISE" } }, res);
+
+    assert.deepEqual(storeFilter, {
+      isDraft: { $ne: true },
+      status: "ACTIVE",
+      ownershipType: "FRANCHISE_OWNED",
+    });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body.channels, [{ id: String(storeId), name: "Spark Franchise" }]);
   } finally {
     Store.find = originalStoreFind;
   }
