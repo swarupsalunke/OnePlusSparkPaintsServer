@@ -7,6 +7,8 @@ const {
   createDealerPainterRegistration,
   getDealerPainterRewards,
   getDealerSparkClubDailyReports,
+  getDealerPainterGeneratedPoints,
+  getDealerPainterGeneratedPointsDetails,
 } = require("../../controllers/dealer/dealerSparkClubController");
 
 const router = express.Router();
@@ -25,5 +27,7 @@ router.post(
 );
 router.get("/daily-reports", getDealerSparkClubDailyReports);
 router.get("/painters/:painterId/rewards", getDealerPainterRewards);
+router.get("/painter-generated-points", getDealerPainterGeneratedPoints);
+router.get("/painter-generated-points/:painterId", getDealerPainterGeneratedPointsDetails);
 
 module.exports = router;

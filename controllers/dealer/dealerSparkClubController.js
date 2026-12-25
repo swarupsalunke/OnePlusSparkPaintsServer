@@ -6,6 +6,7 @@ const PainterRegistration = require("../../models/salesExecutive/PainterRegistra
 const PainterCRMFollowUp = require("../../models/painter/PainterCRMFollowUp");
 const RewardWallet = require("../../models/superadmin/RewardWallet");
 const RewardTransaction = require("../../models/superadmin/RewardTransaction");
+const TokenRedemption = require("../../models/superadmin/TokenRedemption");
 
 const getDealerId = (req) => req.user?._id || req.user?.id || req.user?.userId;
 
@@ -25,6 +26,188 @@ const getDealerPainterAccess = async (dealerId, painterId) => {
     "registrationSource.referenceId": String(dealerId),
   }).select("_id").lean();
   return Boolean(profile);
+};
+
+const getIndiaMonthStart = (date = new Date()) => {
+  const parts = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "numeric",
+  }).formatToParts(date);
+  const year = Number(parts.find((part) => part.type === "year")?.value);
+  const month = Number(parts.find((part) => part.type === "month")?.value);
+  return new Date(Date.UTC(year, month - 1, 1, -5, -30));
+};
+
+const getIndiaDateKey = (date) =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+
+const getDealerPainterGeneratedPoints = async (req, res) => {
+  try {
+    const dealerId = getDealerId(req);
+    if (!mongoose.isValidObjectId(dealerId)) {
+      return res.status(401).json({ success: false, message: "Dealer authentication required" });
+    }
+
+    const mappedPainterIds = await getDealerPainterIds(dealerId);
+    const mappedPainters = mappedPainterIds.length
+      ? await User.find({ _id: { $in: mappedPainterIds }, role: "PAINTER" })
+        .select("name mobile userId")
+        .sort({ name: 1 })
+        .lean()
+      : [];
+    const painterIds = mappedPainters.map((painter) => painter._id);
+    const monthStart = getIndiaMonthStart();
+    const pointRows = painterIds.length
+      ? await TokenRedemption.aggregate([
+        {
+          $match: {
+            dealer: new mongoose.Types.ObjectId(String(dealerId)),
+            painter: { $in: painterIds },
+            status: "COMPLETED",
+          },
+        },
+        {
+          $group: {
+            _id: "$painter",
+            totalTokensScanned: { $sum: 1 },
+            totalDealerPointsGenerated: { $sum: { $ifNull: ["$dealerPoints", 0] } },
+            totalDealerPointsThisMonth: {
+              $sum: {
+                $cond: [
+                  { $gte: ["$scannedAt", monthStart] },
+                  { $ifNull: ["$dealerPoints", 0] },
+                  0,
+                ],
+              },
+            },
+            lastTokenScanAt: { $max: "$scannedAt" },
+          },
+        },
+      ])
+      : [];
+    const pointsByPainter = new Map(
+      pointRows.map((row) => [String(row._id), row])
+    );
+    const painters = mappedPainters.map((painter) => {
+      const points = pointsByPainter.get(String(painter._id)) || {};
+      return {
+        _id: painter._id,
+        name: painter.name,
+        mobile: painter.mobile || "",
+        userId: painter.userId || "",
+        totalTokensScanned: points.totalTokensScanned || 0,
+        totalDealerPointsGenerated: points.totalDealerPointsGenerated || 0,
+        lastTokenScanAt: points.lastTokenScanAt || null,
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      summary: {
+        totalPainters: painters.length,
+        totalTokensScanned: painters.reduce((total, painter) => total + painter.totalTokensScanned, 0),
+        totalDealerPointsGenerated: painters.reduce((total, painter) => total + painter.totalDealerPointsGenerated, 0),
+        totalDealerPointsThisMonth: pointRows.reduce(
+          (total, row) => total + (row.totalDealerPointsThisMonth || 0),
+          0
+        ),
+      },
+      painters,
+    });
+  } catch (error) {
+    console.error("Get Dealer Painter-generated points error:", error);
+    return res.status(500).json({ success: false, message: "Failed to fetch Painter-generated Dealer points" });
+  }
+};
+
+const getDealerPainterGeneratedPointsDetails = async (req, res) => {
+  try {
+    const dealerId = getDealerId(req);
+    const { painterId } = req.params;
+    if (!mongoose.isValidObjectId(dealerId)) {
+      return res.status(401).json({ success: false, message: "Dealer authentication required" });
+    }
+    if (!(await getDealerPainterAccess(dealerId, painterId))) {
+      return res.status(403).json({ success: false, message: "This Painter is not registered under your Dealer account" });
+    }
+
+    const [painter, redemptions] = await Promise.all([
+      User.findOne({ _id: painterId, role: "PAINTER" })
+        .select("name mobile userId status")
+        .lean(),
+      TokenRedemption.find({
+        dealer: new mongoose.Types.ObjectId(String(dealerId)),
+        painter: new mongoose.Types.ObjectId(String(painterId)),
+        status: "COMPLETED",
+      })
+        .select("tokenId productName bucketSize dealerPoints scannedAt")
+        .sort({ scannedAt: -1 })
+        .lean(),
+    ]);
+    if (!painter) {
+      return res.status(404).json({ success: false, message: "Painter account not found" });
+    }
+
+    const productPoints = new Map();
+    const datePoints = new Map();
+    for (const redemption of redemptions) {
+      const productKey = `${redemption.productName}\u0000${redemption.bucketSize}`;
+      const product = productPoints.get(productKey) || {
+        productName: redemption.productName,
+        bucketSize: redemption.bucketSize,
+        totalTokensScanned: 0,
+        dealerPointsGenerated: 0,
+      };
+      product.totalTokensScanned += 1;
+      product.dealerPointsGenerated += redemption.dealerPoints || 0;
+      productPoints.set(productKey, product);
+
+      const date = getIndiaDateKey(redemption.scannedAt);
+      const daily = datePoints.get(date) || {
+        date,
+        totalTokensScanned: 0,
+        dealerPointsEarned: 0,
+      };
+      daily.totalTokensScanned += 1;
+      daily.dealerPointsEarned += redemption.dealerPoints || 0;
+      datePoints.set(date, daily);
+    }
+
+    return res.status(200).json({
+      success: true,
+      painter: {
+        _id: painter._id,
+        name: painter.name,
+        mobile: painter.mobile || "",
+        userId: painter.userId || "",
+        status: painter.status,
+      },
+      summary: {
+        totalTokensScanned: redemptions.length,
+        totalDealerPointsEarned: redemptions.reduce(
+          (total, redemption) => total + (redemption.dealerPoints || 0),
+          0
+        ),
+      },
+      productBreakdown: [...productPoints.values()].sort((left, right) =>
+        left.productName.localeCompare(right.productName) ||
+        left.bucketSize.localeCompare(right.bucketSize)
+      ),
+      scanHistory: redemptions,
+      dateWisePoints: [...datePoints.values()].sort((left, right) =>
+        right.date.localeCompare(left.date)
+      ),
+    });
+  } catch (error) {
+    console.error("Get Dealer Painter-generated points details error:", error);
+    return res.status(500).json({ success: false, message: "Failed to fetch Painter point history" });
+  }
 };
 
 const getDealerPainterRegistrations = async (req, res) => {
@@ -243,4 +426,6 @@ module.exports = {
   createDealerPainterRegistration,
   getDealerPainterRewards,
   getDealerSparkClubDailyReports,
+  getDealerPainterGeneratedPoints,
+  getDealerPainterGeneratedPointsDetails,
 };
