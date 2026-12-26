@@ -2,6 +2,7 @@ const PainterBarcodeScan = require("../../models/painter/PainterBarcodeScan");
 const Product = require("../../models/superadmin/Product");
 const QR = require("../../models/superadmin/QR");
 const RewardTransaction = require("../../models/superadmin/RewardTransaction");
+const TokenRedemption = require("../../models/superadmin/TokenRedemption");
 
 // GET /api/painter/scan-history
 const getPainterScanHistory = async (req, res) => {
@@ -18,9 +19,10 @@ const getPainterScanHistory = async (req, res) => {
       });
     }
 
-    const scans = await PainterBarcodeScan.find({
-      painter: painterId,
-    }).sort({ createdAt: -1 });
+    const [scans, tokenRedemptions] = await Promise.all([
+      PainterBarcodeScan.find({ painter: painterId }).sort({ createdAt: -1 }),
+      TokenRedemption.find({ painter: painterId }).sort({ scannedAt: -1 }),
+    ]);
 
     const history = await Promise.all(
       scans.map(async (scan) => {
@@ -65,6 +67,17 @@ const getPainterScanHistory = async (req, res) => {
         };
       })
     );
+
+    history.push(...tokenRedemptions.map((redemption) => ({
+      id: `token-redemption-${redemption._id}`,
+      dateTime: redemption.scannedAt,
+      product: redemption.productName,
+      code: redemption.tokenId,
+      rewardPoints: redemption.painterPoints,
+      cashReward: redemption.painterCashback,
+      status: "Success",
+    })));
+    history.sort((left, right) => new Date(right.dateTime) - new Date(left.dateTime));
 
     return res.status(200).json({
       success: true,

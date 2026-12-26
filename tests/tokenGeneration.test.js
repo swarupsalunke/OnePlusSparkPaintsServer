@@ -68,6 +68,7 @@ test("bulk generation inserts unique IDs with a copied reward snapshot", async (
     assert.equal(res.statusCode, 201);
     assert.equal(inserted.length, 3);
     assert.equal(new Set(inserted.map(({ tokenId }) => tokenId)).size, 3);
+    assert.ok(inserted.every(({ tokenId }) => /^SPK[A-Z0-9]{9}$/.test(tokenId)));
     assert.ok(inserted.every((token) => token.qrPayload === token.tokenId));
     assert.ok(inserted.every((token) => token.status === "Not Used"));
     assert.ok(inserted.every((token) => token.painterPoints === 120 && token.dealerPoints === 40));
@@ -126,20 +127,72 @@ test("manual generation preserves the supplied ID and proportionally splits Toke
         productId: "507f1f77bcf86cd799439011",
         packingSize: "4 LTR Pail",
         expiryDate: new Date(Date.now() + 86_400_000).toISOString(),
-        tokenId: "CLIENT-MANUAL-001",
+        tokenId: "SPK123ABC456",
         tokenCash: 10.01,
       },
     }, res);
 
     assert.equal(res.statusCode, 201);
     assert.equal(inserted.length, 1);
-    assert.equal(inserted[0].tokenId, "CLIENT-MANUAL-001");
-    assert.equal(inserted[0].qrPayload, "CLIENT-MANUAL-001");
+    assert.equal(inserted[0].tokenId, "SPK123ABC456");
+    assert.equal(inserted[0].qrPayload, "SPK123ABC456");
     assert.equal(inserted[0].bucketSize, "4 LTR Pail");
     assert.equal(inserted[0].tokenCash, 10.01);
     assert.equal(inserted[0].painterCashback, 7.51);
     assert.equal(inserted[0].dealerCashback, 2.5);
     assert.equal(inserted[0].totalCashback, 10.01);
+  } finally {
+    Product.findOne = originals.productFindOne;
+    TokenPointConfiguration.find = originals.configurationFind;
+    GeneratedToken.insertMany = originals.insertMany;
+  }
+});
+
+test("manual generation rejects Token IDs outside the 12-character SPK format", async () => {
+  const originals = {
+    productFindOne: Product.findOne,
+    configurationFind: TokenPointConfiguration.find,
+    insertMany: GeneratedToken.insertMany,
+  };
+  try {
+    Product.findOne = () => ({
+      select: async () => ({
+        _id: "507f1f77bcf86cd799439011",
+        productName: "Custom Exterior Coating",
+        packingSize: "4 LTR Pail",
+      }),
+    });
+    TokenPointConfiguration.find = () => ({
+      lean: async () => [{
+        productKey: "custom exterior coating",
+        aliases: [],
+        bucketSize: "4 LTR Pail",
+        isActive: true,
+        painterPoints: 120,
+        dealerPoints: 40,
+        totalPoints: 160,
+        painterCashback: 12,
+        dealerCashback: 4,
+        totalCashback: 16,
+      }],
+    });
+    GeneratedToken.insertMany = async () => {
+      assert.fail("Invalid Token IDs must not be inserted");
+    };
+
+    const res = response();
+    await generateTokens({
+      body: {
+        productId: "507f1f77bcf86cd799439011",
+        packingSize: "4 LTR Pail",
+        expiryDate: new Date(Date.now() + 86_400_000).toISOString(),
+        tokenId: "OS-TK-LEGACY",
+        tokenCash: 10,
+      },
+    }, res);
+
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.message, /12 characters: SPK/);
   } finally {
     Product.findOne = originals.productFindOne;
     TokenPointConfiguration.find = originals.configurationFind;

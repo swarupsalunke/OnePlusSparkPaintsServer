@@ -10,9 +10,15 @@ const {
   normalizePackingSize,
 } = require("../../utils/tokenPointConfigurations");
 
+const TOKEN_ID_CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+const TOKEN_ID_PATTERN = /^SPK[A-Z0-9]{9}$/;
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const isTwoDecimalAmount = (value) =>
   Math.abs(value * 100 - Math.round(value * 100)) < 1e-8;
+const generateTokenId = () => `SPK${Array.from(
+  { length: 9 },
+  () => TOKEN_ID_CHARACTERS[crypto.randomInt(TOKEN_ID_CHARACTERS.length)]
+).join("")}`;
 
 const parseExpiry = (value) => {
   if (typeof value !== "string" || !value.trim()) return null;
@@ -306,13 +312,11 @@ const buildTokenDocuments = async ({
     error.status = 400;
     throw error;
   }
-  const manualTokenId = suppliedTokenId === undefined ? "" : String(suppliedTokenId).trim();
-  if (
-    (suppliedTokenId !== undefined &&
-      (!manualTokenId || manualTokenId.length > 100 || /[\s\u0000-\u001f]/.test(manualTokenId))) ||
-    /^\d{6}$/.test(manualTokenId)
-  ) {
-    const error = new Error("Enter a valid Token ID (six-digit legacy codes are reserved)");
+  const manualTokenId = suppliedTokenId === undefined
+    ? ""
+    : String(suppliedTokenId).trim().toUpperCase();
+  if (suppliedTokenId !== undefined && !TOKEN_ID_PATTERN.test(manualTokenId)) {
+    const error = new Error("Token ID must be 12 characters: SPK followed by 9 letters or numbers");
     error.status = 400;
     throw error;
   }
@@ -333,10 +337,20 @@ const buildTokenDocuments = async ({
   const tokenCash = tokenCashCents / 100;
 
   const now = new Date();
+  const generatedTokenIds = new Set(manualTokenId ? [manualTokenId] : []);
+  const createUniqueTokenId = () => {
+    let tokenId;
+    do {
+      tokenId = generateTokenId();
+    } while (generatedTokenIds.has(tokenId));
+    generatedTokenIds.add(tokenId);
+    return tokenId;
+  };
+
   return Array.from({ length: count }, (_, index) => {
     const tokenId = index === 0 && manualTokenId
       ? manualTokenId
-      : `OS-TK-${crypto.randomBytes(16).toString("hex").toUpperCase()}`;
+      : createUniqueTokenId();
     return {
       tokenId,
       qrPayload: tokenId,
