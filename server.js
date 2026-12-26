@@ -15,6 +15,7 @@ const { seedTokenPointConfigurations } = require("./utils/tokenPointConfiguratio
 const TokenPointConfiguration = require("./models/superadmin/TokenPointConfiguration");
 const GeneratedToken = require("./models/superadmin/GeneratedToken");
 const TokenRedemption = require("./models/superadmin/TokenRedemption");
+const removeLegacyTokenRedemptionIndex = require("./utils/removeLegacyTokenRedemptionIndex");
 // superadmin
 const authRoutes = require("./routes/superadmin/authRoutes");
 const userRoutes = require("./routes/superadmin/userRoutes");
@@ -487,6 +488,12 @@ const startServer = async () => {
     GeneratedToken.init(),
     TokenRedemption.init(),
   ]);
+  const removedRedemptionIndex = await removeLegacyTokenRedemptionIndex(
+    TokenRedemption.collection
+  );
+  if (removedRedemptionIndex) {
+    console.log(`Removed obsolete token redemption index: ${removedRedemptionIndex}`);
+  }
   try {
     await seedSparkClubDefaults();
     console.log("Spark Club default tiers and point rules synchronized");
