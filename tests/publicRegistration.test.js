@@ -93,14 +93,68 @@ test("Painter registration maps selected channel to the server's channel code", 
   }
 });
 
-test("Public registration rejects roles other than Painter and Dealer", async () => {
-  const res = response();
-  await authController.registerUser({
-    body: { role: "SUPER_ADMIN", name: "Admin", mobile: "9876543210", password: "password123" },
-  }, res);
+test("Public signup is limited to Painter, Dealer and Franchise Owner", async () => {
+  for (const role of ["SUPER_ADMIN", "SALES_EXECUTIVE"]) {
+    const res = response();
+    await authController.registerUser({
+      body: { role, name: "User", mobile: "9876543210", password: "password123" },
+    }, res);
 
-  assert.equal(res.statusCode, 400);
-  assert.match(res.body.message, /Only Painter and Dealer/);
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.message, /Franchise Owner/);
+  }
+});
+
+test("Franchise Owner signup creates a pending manager account without creating a Franchise", async () => {
+  const originalUserFindOne = User.findOne;
+  const originalUserCreate = User.create;
+  const originalHash = bcrypt.hash;
+  const originalDealerCreate = DealerProfile.create;
+  let dealerProfileCreated = false;
+  let createdUser;
+
+  User.findOne = (filter) => filter.$or
+    ? { select: async () => null }
+    : userIdQuery(null);
+  User.create = async (data) => {
+    createdUser = data;
+    return { ...data, _id: new mongoose.Types.ObjectId() };
+  };
+  DealerProfile.create = async () => { dealerProfileCreated = true; };
+  bcrypt.hash = async () => "hashed-password";
+
+  try {
+    const res = response();
+    await authController.registerUser({
+      body: {
+        role: "FRANCHISE_MANAGER",
+        name: "Franchise Owner",
+        mobile: "9876543210",
+        email: "OWNER@EXAMPLE.COM",
+        state: "Maharashtra",
+        district: "Pune",
+        city: "Pune",
+        address: "100 Market Road",
+        pinCode: "411001",
+        password: "franchise-pass-123",
+        confirmPassword: "franchise-pass-123",
+      },
+    }, res);
+
+    assert.equal(res.statusCode, 201);
+    assert.equal(createdUser.role, "FRANCHISE_MANAGER");
+    assert.equal(createdUser.name, "Franchise Owner");
+    assert.equal(createdUser.status, "PENDING");
+    assert.equal(createdUser.email, "owner@example.com");
+    assert.equal(createdUser.address, "100 Market Road");
+    assert.equal(dealerProfileCreated, false);
+    assert.match(res.body.message, /pending Admin approval/);
+  } finally {
+    User.findOne = originalUserFindOne;
+    User.create = originalUserCreate;
+    DealerProfile.create = originalDealerCreate;
+    bcrypt.hash = originalHash;
+  }
 });
 
 test("Dealer registration creates a pending account with its business profile", async () => {

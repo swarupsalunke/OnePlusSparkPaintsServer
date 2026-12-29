@@ -4,6 +4,7 @@ const GeneratedToken = require("../../models/superadmin/GeneratedToken");
 const Product = require("../../models/superadmin/Product");
 const TokenPointConfiguration = require("../../models/superadmin/TokenPointConfiguration");
 const TokenRedemption = require("../../models/superadmin/TokenRedemption");
+const User = require("../../models/superadmin/User");
 const {
   findTokenPointConfiguration,
   normalizeProductKey,
@@ -246,6 +247,10 @@ const buildTokenDocuments = async ({
   count,
   tokenId: suppliedTokenId,
   tokenCash: suppliedTokenCash,
+  painterPoints: suppliedPainterPoints,
+  dealerPoints: suppliedDealerPoints,
+  painterCashback: suppliedPainterCashback,
+  dealerCashback: suppliedDealerCashback,
 }) => {
   const packingSize = String(suppliedPackingSize ?? legacyBucketSize ?? "").trim();
   if (!mongoose.isValidObjectId(productId) || !packingSize || packingSize.length > 80) {
@@ -295,18 +300,76 @@ const buildTokenDocuments = async ({
     throw error;
   }
 
-  const tokenCashValue = suppliedTokenCash === undefined
-    ? Number(configuration.totalCashback || 0)
-    : Number(suppliedTokenCash);
-  if (
-    !Number.isFinite(tokenCashValue) ||
-    tokenCashValue < 0 ||
-    !isTwoDecimalAmount(tokenCashValue)
-  ) {
-    const error = new Error("Token Cash must be a non-negative amount with up to two decimal places");
+  const suppliedRewards = [
+    suppliedPainterPoints,
+    suppliedDealerPoints,
+    suppliedPainterCashback,
+    suppliedDealerCashback,
+  ];
+  const hasRewardOverrides = suppliedRewards.some((value) => value !== undefined);
+  if (hasRewardOverrides && suppliedRewards.some((value) => value === undefined)) {
+    const error = new Error("Provide Painter points, Dealer points, Painter cashback, and Dealer cashback together");
     error.status = 400;
     throw error;
   }
+
+  const rewardValues = hasRewardOverrides
+    ? suppliedRewards.map(Number)
+    : [
+      Number(configuration.painterPoints || 0),
+      Number(configuration.dealerPoints || 0),
+      Number(configuration.painterCashback || 0),
+      Number(configuration.dealerCashback || 0),
+    ];
+  const [painterPoints, dealerPoints, painterCashbackValue, dealerCashbackValue] = rewardValues;
+  if (
+    rewardValues.some((value) => !Number.isFinite(value) || value < 0) ||
+    !Number.isInteger(painterPoints) ||
+    !Number.isInteger(dealerPoints) ||
+    ![painterCashbackValue, dealerCashbackValue].every(isTwoDecimalAmount)
+  ) {
+    const error = new Error("Reward points must be whole non-negative numbers and cashback must be non-negative with up to two decimal places");
+    error.status = 400;
+    throw error;
+  }
+
+  let tokenCash;
+  let painterCashbackCents;
+  let dealerCashbackCents;
+  if (hasRewardOverrides) {
+    painterCashbackCents = Math.round(painterCashbackValue * 100);
+    dealerCashbackCents = Math.round(dealerCashbackValue * 100);
+    tokenCash = (painterCashbackCents + dealerCashbackCents) / 100;
+  } else {
+    const tokenCashValue = suppliedTokenCash === undefined
+      ? Number(configuration.totalCashback || 0)
+      : Number(suppliedTokenCash);
+    if (
+      !Number.isFinite(tokenCashValue) ||
+      tokenCashValue < 0 ||
+      !isTwoDecimalAmount(tokenCashValue)
+    ) {
+      const error = new Error("Token Cash must be a non-negative amount with up to two decimal places");
+      error.status = 400;
+      throw error;
+    }
+
+    const tokenCashCents = Math.round(tokenCashValue * 100);
+    const painterRatioCents = Math.round(Number(configuration.painterCashback || 0) * 100);
+    const dealerRatioCents = Math.round(Number(configuration.dealerCashback || 0) * 100);
+    const totalRatioCents = painterRatioCents + dealerRatioCents;
+    if (tokenCashCents > 0 && totalRatioCents === 0) {
+      const error = new Error("Set a non-zero Painter or Dealer cashback configuration before assigning Token Cash");
+      error.status = 409;
+      throw error;
+    }
+    painterCashbackCents = totalRatioCents
+      ? Math.round((tokenCashCents * painterRatioCents) / totalRatioCents)
+      : 0;
+    dealerCashbackCents = tokenCashCents - painterCashbackCents;
+    tokenCash = tokenCashCents / 100;
+  }
+
   if (suppliedTokenId !== undefined && count !== 1) {
     const error = new Error("A manual Token ID can only be used when generating one token");
     error.status = 400;
@@ -320,21 +383,6 @@ const buildTokenDocuments = async ({
     error.status = 400;
     throw error;
   }
-
-  const tokenCashCents = Math.round(tokenCashValue * 100);
-  const painterRatioCents = Math.round(Number(configuration.painterCashback || 0) * 100);
-  const dealerRatioCents = Math.round(Number(configuration.dealerCashback || 0) * 100);
-  const totalRatioCents = painterRatioCents + dealerRatioCents;
-  if (tokenCashCents > 0 && totalRatioCents === 0) {
-    const error = new Error("Set a non-zero Painter or Dealer cashback configuration before assigning Token Cash");
-    error.status = 409;
-    throw error;
-  }
-  const painterCashbackCents = totalRatioCents
-    ? Math.round((tokenCashCents * painterRatioCents) / totalRatioCents)
-    : 0;
-  const dealerCashbackCents = tokenCashCents - painterCashbackCents;
-  const tokenCash = tokenCashCents / 100;
 
   const now = new Date();
   const generatedTokenIds = new Set(manualTokenId ? [manualTokenId] : []);
@@ -357,9 +405,9 @@ const buildTokenDocuments = async ({
       product: product._id,
       productName: product.productName,
       bucketSize: product.packingSize,
-      painterPoints: configuration.painterPoints,
-      dealerPoints: configuration.dealerPoints,
-      totalPoints: configuration.totalPoints,
+      painterPoints,
+      dealerPoints,
+      totalPoints: painterPoints + dealerPoints,
       tokenCash,
       painterCashback: painterCashbackCents / 100,
       dealerCashback: dealerCashbackCents / 100,
@@ -630,6 +678,20 @@ const getTokenTransactions = async (req, res) => {
         { dealerName: expression },
         { dealerMobile: expression },
       ];
+      if (mongoose.isValidObjectId(query)) {
+        const userId = new mongoose.Types.ObjectId(query);
+        filter.$or.push({ painter: userId }, { dealer: userId });
+      }
+      if (/^USR\d*$/i.test(query)) {
+        const users = await User.find({
+          userId: new RegExp(escapeRegex(query), "i"),
+          role: { $in: ["PAINTER", "DEALER"] },
+        }).select("_id").lean();
+        const userIds = users.map((user) => user._id);
+        if (userIds.length) {
+          filter.$or.push({ painter: { $in: userIds } }, { dealer: { $in: userIds } });
+        }
+      }
     }
     if (product) filter.product = product;
     if (bucketSize) filter.bucketSize = String(bucketSize).slice(0, 80);

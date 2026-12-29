@@ -137,8 +137,8 @@ const registerUser = async (req, res) => {
     const mobile = normalizeMobile(req.body.mobile);
     const password = String(req.body.password || "");
     const confirmPassword = String(req.body.confirmPassword || "");
-    if (!["PAINTER", "DEALER"].includes(role)) {
-      return res.status(400).json({ success: false, message: "Only Painter and Dealer accounts can be created here" });
+    if (!["PAINTER", "DEALER", "FRANCHISE_MANAGER"].includes(role)) {
+      return res.status(400).json({ success: false, message: "Only Painter, Dealer and Franchise Owner accounts can be created here" });
     }
     if (!isValidMobile(mobile)) {
       return res.status(400).json({
@@ -176,7 +176,9 @@ const registerUser = async (req, res) => {
         return res.status(400).json({ success: false, message: "Enter a valid email address" });
       }
     } else {
-      accountName = String(req.body.ownerName || "").trim();
+      accountName = role === "DEALER"
+        ? String(req.body.ownerName || "").trim()
+        : String(req.body.name || "").trim();
       const businessName = String(req.body.businessName || "").trim();
       email = String(req.body.email || "").trim().toLowerCase();
       const state = String(req.body.state || "").trim();
@@ -184,8 +186,22 @@ const registerUser = async (req, res) => {
       const city = String(req.body.city || "").trim();
       const address = String(req.body.address || "").trim();
       const pinCode = String(req.body.pinCode || "").trim();
-      if (!businessName || !accountName || !email || !state || !district || !city || !address || !pinCode) {
-        return res.status(400).json({ success: false, message: "Complete all required Dealer details" });
+      if (
+        !accountName ||
+        !email ||
+        !state ||
+        !district ||
+        !city ||
+        !address ||
+        !pinCode ||
+        (role === "DEALER" && !businessName)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: role === "DEALER"
+            ? "Complete all required Dealer details"
+            : "Complete all required Franchise Owner details",
+        });
       }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return res.status(400).json({ success: false, message: "Enter a valid email address" });
@@ -248,7 +264,7 @@ const registerUser = async (req, res) => {
           },
           kycStatus: "Pending",
         });
-      } else {
+      } else if (role === "DEALER") {
         await DealerProfile.create({
           dealer: user._id,
           dealerName: accountName,
@@ -271,7 +287,9 @@ const registerUser = async (req, res) => {
       success: true,
       message: role === "DEALER"
         ? "Dealer account created. Sign in to submit your KYC for Admin approval."
-        : "Painter account created. You can now sign in with your email or mobile number.",
+        : role === "FRANCHISE_MANAGER"
+          ? "Franchise Owner account created and is pending Admin approval. Admin will create and assign the Franchise before enabling access."
+          : "Painter account created. You can now sign in with your email or mobile number.",
       user: {
         id: user._id,
         userId: user.userId,

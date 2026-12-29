@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const GeneratedToken = require("../models/superadmin/GeneratedToken");
 const TokenPointConfiguration = require("../models/superadmin/TokenPointConfiguration");
 const TokenRedemption = require("../models/superadmin/TokenRedemption");
+const User = require("../models/superadmin/User");
 const {
   getConfigurations,
   getTokenSummary,
@@ -234,6 +235,84 @@ test("transaction history applies filters and returns paginated redemptions", as
     assert.deepEqual(res.body.pagination, { page: 1, limit: 5, total: 1, pages: 1 });
   } finally {
     TokenRedemption.find = originals.find;
+    TokenRedemption.countDocuments = originals.countDocuments;
+  }
+});
+
+test("transaction history search matches painter and dealer user IDs", async () => {
+  const originals = {
+    find: TokenRedemption.find,
+    countDocuments: TokenRedemption.countDocuments,
+  };
+  const userId = "507f1f77bcf86cd799439099";
+  let observedFilter;
+  try {
+    TokenRedemption.find = (filter) => {
+      observedFilter = filter;
+      return {
+        populate() { return this; },
+        sort() { return this; },
+        skip() { return this; },
+        limit() { return this; },
+        lean: async () => [],
+      };
+    };
+    TokenRedemption.countDocuments = async () => 0;
+
+    const res = response();
+    await getTokenTransactions({ query: { search: userId } }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(observedFilter.$or.length, 8);
+    assert.equal(observedFilter.$or[6].painter.toString(), userId);
+    assert.equal(observedFilter.$or[7].dealer.toString(), userId);
+  } finally {
+    TokenRedemption.find = originals.find;
+    TokenRedemption.countDocuments = originals.countDocuments;
+  }
+});
+
+test("transaction history search resolves generated User IDs to painter and dealer references", async () => {
+  const originals = {
+    userFind: User.find,
+    redemptionFind: TokenRedemption.find,
+    countDocuments: TokenRedemption.countDocuments,
+  };
+  const painterObjectId = "507f1f77bcf86cd799439091";
+  const dealerObjectId = "507f1f77bcf86cd799439092";
+  let observedUserFilter;
+  let observedFilter;
+  try {
+    User.find = (filter) => {
+      observedUserFilter = filter;
+      return {
+        select() { return this; },
+        lean: async () => [{ _id: painterObjectId }, { _id: dealerObjectId }],
+      };
+    };
+    TokenRedemption.find = (filter) => {
+      observedFilter = filter;
+      return {
+        populate() { return this; },
+        sort() { return this; },
+        skip() { return this; },
+        limit() { return this; },
+        lean: async () => [],
+      };
+    };
+    TokenRedemption.countDocuments = async () => 0;
+
+    const res = response();
+    await getTokenTransactions({ query: { search: "USR123" } }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(observedUserFilter.userId.test("USR123"), true);
+    assert.deepEqual(observedUserFilter.role, { $in: ["PAINTER", "DEALER"] });
+    assert.deepEqual(observedFilter.$or[6], { painter: { $in: [painterObjectId, dealerObjectId] } });
+    assert.deepEqual(observedFilter.$or[7], { dealer: { $in: [painterObjectId, dealerObjectId] } });
+  } finally {
+    User.find = originals.userFind;
+    TokenRedemption.find = originals.redemptionFind;
     TokenRedemption.countDocuments = originals.countDocuments;
   }
 });

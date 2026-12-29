@@ -8,6 +8,8 @@ const {
   verifyForgotPasswordOTP,
   resetPassword,
 } = require("../../controllers/superadmin/authController");
+const authMiddleware = require("../../middleware/authMiddleware");
+const roleMiddleware = require("../../middleware/roleMiddleware");
 
 const router = express.Router();
 
@@ -32,8 +34,6 @@ router.post(
 );
 
 
-const authMiddleware = require("../../middleware/authMiddleware");
-
 router.get("/me", authMiddleware, (req, res) => {
   res.json({
     success: true,
@@ -42,8 +42,6 @@ router.get("/me", authMiddleware, (req, res) => {
   });
 });
 
-
-const roleMiddleware = require("../../middleware/roleMiddleware");
 
 router.get(
   "/super-admin-test",

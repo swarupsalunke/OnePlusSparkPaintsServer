@@ -715,14 +715,18 @@ const getUserById = async (req, res) => {
     }
 
     // 1. First check normal User collection
-    const user = await User.findById(id).select("-password");
+    const user = await User.findById(id);
 
     if (user) {
+      const userResponse = user.toObject();
+      userResponse.hasPassword = Boolean(user.password);
+      delete userResponse.password;
+
       return res.status(200).json({
         success: true,
         registrationType: null,
         isRegistrationRequest: false,
-        user,
+        user: userResponse,
       });
     }
 

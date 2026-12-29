@@ -148,6 +148,72 @@ test("manual generation preserves the supplied ID and proportionally splits Toke
   }
 });
 
+test("generation uses edited point and cashback values as the token reward snapshot", async () => {
+  const originals = {
+    productFindOne: Product.findOne,
+    configurationFind: TokenPointConfiguration.find,
+    insertMany: GeneratedToken.insertMany,
+  };
+  let inserted;
+  try {
+    Product.findOne = () => ({
+      select: async () => ({
+        _id: "507f1f77bcf86cd799439011",
+        productName: "Classic Interior/Exterior Emulsion",
+        packingSize: "20 LTR Bucket",
+      }),
+    });
+    TokenPointConfiguration.find = () => ({
+      lean: async () => [{
+        productKey: "classic interior exterior emulsion",
+        aliases: [],
+        bucketSize: "20 LTR",
+        isActive: true,
+        painterPoints: 120,
+        dealerPoints: 40,
+        totalPoints: 160,
+        painterCashback: 12,
+        dealerCashback: 4,
+        totalCashback: 16,
+      }],
+    });
+    GeneratedToken.insertMany = async (documents) => {
+      inserted = documents;
+      return documents;
+    };
+
+    const res = response();
+    await generateTokens({
+      body: {
+        productId: "507f1f77bcf86cd799439011",
+        packingSize: "20 LTR",
+        expiryDate: new Date(Date.now() + 86_400_000).toISOString(),
+        count: 2,
+        painterPoints: 75,
+        dealerPoints: 25,
+        painterCashback: 3.25,
+        dealerCashback: 1.75,
+      },
+    }, res);
+
+    assert.equal(res.statusCode, 201);
+    assert.equal(inserted.length, 2);
+    assert.ok(inserted.every((token) =>
+      token.painterPoints === 75 &&
+      token.dealerPoints === 25 &&
+      token.totalPoints === 100 &&
+      token.painterCashback === 3.25 &&
+      token.dealerCashback === 1.75 &&
+      token.totalCashback === 5 &&
+      token.tokenCash === 5
+    ));
+  } finally {
+    Product.findOne = originals.productFindOne;
+    TokenPointConfiguration.find = originals.configurationFind;
+    GeneratedToken.insertMany = originals.insertMany;
+  }
+});
+
 test("manual generation rejects Token IDs outside the 12-character SPK format", async () => {
   const originals = {
     productFindOne: Product.findOne,
