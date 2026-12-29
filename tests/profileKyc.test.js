@@ -168,6 +168,35 @@ test("Painter KYC submission uses the authenticated Painter and does not change 
   }
 });
 
+test("Painter KYC submission requires only an Aadhaar document", async () => {
+  const originalUserFindOne = User.findOne;
+  const originalProfileFindOne = PainterProfile.findOne;
+  const painterId = new mongoose.Types.ObjectId();
+  const user = {
+    role: "PAINTER",
+    kyc: {},
+    save: async () => {},
+  };
+  const profile = { profileImage: "", save: async () => {} };
+  User.findOne = async () => user;
+  PainterProfile.findOne = async () => profile;
+
+  try {
+    const res = response();
+    await painterController.submitMyKyc({
+      user: { userId: painterId },
+      body: {},
+      files: { aadhaar: [{ path: "aadhaar-file" }] },
+    }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(user.kyc.aadhaarImage, "aadhaar-file");
+  } finally {
+    User.findOne = originalUserFindOne;
+    PainterProfile.findOne = originalProfileFindOne;
+  }
+});
+
 test("Approved Painter can update KYC and resubmits it for verification", async () => {
   const originalUserFindOne = User.findOne;
   const originalProfileFindOne = PainterProfile.findOne;
@@ -531,7 +560,7 @@ test("Dealer profile save updates account contact details and preserves one bank
   }
 });
 
-test("Dealer KYC allows missing PAN and GST details but requires its mandatory documents", async () => {
+test("Dealer KYC submission requires only an Aadhaar document", async () => {
   const originalUserFindOne = User.findOne;
   const dealerId = new mongoose.Types.ObjectId();
   let saved = false;
@@ -544,42 +573,21 @@ test("Dealer KYC allows missing PAN and GST details but requires its mandatory d
   User.findOne = async () => dealer;
   const files = {
     aadhaar: [{ path: "aadhaar-file" }],
-    shopPhotograph: [{ path: "shop-file" }],
-    cancelledCheque: [{ path: "cheque-file" }],
   };
 
   try {
     const res = response();
     await dealerController.submitDealerKyc({
       user: { userId: dealerId },
-      body: {
-        aadhaarNumber: "123456789012",
-        bankAccountNumber: "1234567890",
-        ifscCode: "HDFC0001234",
-      },
+      body: {},
       files,
     }, res);
 
-    assert.equal(res.statusCode, 400);
-    assert.deepEqual(res.body.missingDocuments, ["Bank Passbook"]);
-    assert.equal(saved, false);
-
-    delete files.cancelledCheque;
-    files.bankPassbook = [{ path: "passbook-file" }];
-    const submitted = response();
-    await dealerController.submitDealerKyc({
-      user: { userId: dealerId },
-      body: {
-        aadhaarNumber: "123456789012",
-        bankAccountNumber: "1234567890",
-        ifscCode: "HDFC0001234",
-      },
-      files,
-    }, submitted);
-    assert.equal(submitted.statusCode, 200);
+    assert.equal(res.statusCode, 200);
+    assert.equal(dealer.kyc.aadhaarImage, "aadhaar-file");
+    assert.equal(dealer.kyc.shopPhotograph, "");
+    assert.equal(dealer.kyc.bankPassbook, "");
     assert.equal(dealer.kycStatus, "PENDING");
-    assert.equal(dealer.kyc.bankPassbook, "passbook-file");
-    assert.equal(dealer.kyc.cancelledChequeImage, undefined);
     assert.equal(saved, true);
   } finally {
     User.findOne = originalUserFindOne;

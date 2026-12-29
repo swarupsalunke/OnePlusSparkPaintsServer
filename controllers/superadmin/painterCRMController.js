@@ -39,6 +39,7 @@ const SOURCE_TYPES = [
   "DEALER",
   "FRANCHISE",
   "SALES_EXECUTIVE",
+  "CAPTAIN",
 ];
 const normalizeKycStatus = (status) => {
   const normalized = String(status || "").toUpperCase();

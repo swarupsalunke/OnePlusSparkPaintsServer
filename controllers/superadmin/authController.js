@@ -33,50 +33,23 @@ const generateUserId = async () => {
   return `USR${String(lastNumber + 1).padStart(3, "0")}`;
 };
 
-const resolvePainterChannel = async (type, channelId) => {
-  if (!PAINTER_CHANNEL_TYPES.includes(type) || !mongoose.isValidObjectId(channelId)) {
-    return null;
-  }
+const resolvePainterCaptain = async (captainId) => {
+  const normalizedCaptainId = String(captainId || "").trim();
+  if (!normalizedCaptainId) return null;
 
-  if (type === "STORE" || type === "FRANCHISE") {
-    const store = await Store.findOne(getPainterStoreFilter(type, channelId))
-      .select("_id storeName storeCode")
-      .lean();
-    return store
-      ? { id: String(store._id), name: store.storeName, code: store.storeCode }
-      : null;
-  }
-
-  if (type === "DEALER") {
-    const dealer = await User.findOne({
-      _id: channelId,
-      role: "DEALER",
-      status: "ACTIVE",
-      kycStatus: "APPROVED",
-    })
-      .select("_id name userId")
-      .lean();
-    if (!dealer) return null;
-    const profile = await DealerProfile.findOne({ dealer: dealer._id })
-      .select("businessName")
-      .lean();
-    return {
-      id: String(dealer._id),
-      name: profile?.businessName || dealer.name,
-      code: dealer.userId,
-    };
-  }
-
-  const salesExecutive = await User.findOne({
-    _id: channelId,
-    role: "SALES_EXECUTIVE",
-    status: "ACTIVE",
-  })
-    .select("_id name userId")
+  const captain = await User.findOne({ userId: normalizedCaptainId })
+    .select("_id userId name role")
     .lean();
-  return salesExecutive
-    ? { id: String(salesExecutive._id), name: salesExecutive.name, code: salesExecutive.userId }
-    : null;
+  if (!captain) return null;
+
+  return {
+    id: String(captain._id),
+    captainId: captain.userId,
+    name: captain.name,
+    type: ["DEALER", "SALES_EXECUTIVE"].includes(captain.role)
+      ? captain.role
+      : "CAPTAIN",
+  };
 };
 
 const getRegistrationChannels = async (req, res) => {
@@ -155,21 +128,20 @@ const registerUser = async (req, res) => {
 
     let accountName;
     let email = "";
-    let channel = null;
+    let captain = null;
     let addressDetails = {};
     if (role === "PAINTER") {
       accountName = String(req.body.name || req.body.painterName || "").trim();
       email = String(req.body.email || "").trim().toLowerCase();
-      const channelType = String(req.body.channelType || "").trim().toUpperCase();
-      channel = await resolvePainterChannel(channelType, req.body.channelId);
-      if (!accountName || !email || !channel) {
+      captain = await resolvePainterCaptain(req.body.captainId);
+      if (!accountName || !email || !captain) {
         return res.status(400).json({
           success: false,
           message: !accountName
             ? "Painter name is required"
             : !email
               ? "Painter email is required"
-              : "Select an active channel",
+              : "Enter a valid Captain ID",
         });
       }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -256,10 +228,10 @@ const registerUser = async (req, res) => {
           mobile,
           email,
           registrationSource: {
-            type: String(req.body.channelType).trim().toUpperCase(),
-            referenceId: channel.id,
-            channelCode: channel.code,
-            name: channel.name,
+            type: captain.type,
+            referenceId: captain.id,
+            captainId: captain.captainId,
+            name: captain.name,
             assignedAt: new Date(),
           },
           kycStatus: "Pending",

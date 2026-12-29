@@ -115,14 +115,14 @@ const submitDealerKyc = async (req, res) => {
   } = req.body || {};
   const files = req.files || {};
   const getFileUrl = (field) => files[field]?.[0]?.path || "";
-  if (!/^\d{12}$/.test(String(aadhaarNumber).trim())) {
+  if (aadhaarNumber && !/^\d{12}$/.test(String(aadhaarNumber).trim())) {
     return res.status(400).json({ success: false, message: "Enter a valid 12-digit Aadhaar number" });
   }
   if (panNumber && !/^[A-Z]{5}\d{4}[A-Z]$/.test(String(panNumber).trim().toUpperCase())) {
     return res.status(400).json({ success: false, message: "Enter a valid PAN number" });
   }
-  if (!String(bankAccountNumber).trim() || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(String(ifscCode).trim().toUpperCase())) {
-    return res.status(400).json({ success: false, message: "Enter a bank account number and valid IFSC code" });
+  if (ifscCode && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(String(ifscCode).trim().toUpperCase())) {
+    return res.status(400).json({ success: false, message: "Enter a valid IFSC code" });
   }
 
   try {
@@ -147,19 +147,11 @@ const submitDealerKyc = async (req, res) => {
       ifscCode: String(ifscCode).trim().toUpperCase(),
       bankPassbook: getFileUrl("bankPassbook") || currentKyc.bankPassbook || "",
     };
-    const requiredDocuments = [
-      ["Aadhaar", nextKyc.aadhaarImage],
-      ["Shop Photograph", nextKyc.shopPhotograph],
-      ["Bank Passbook", nextKyc.bankPassbook],
-    ];
-    const missingDocuments = requiredDocuments
-      .filter(([, path]) => !path)
-      .map(([name]) => name);
-    if (missingDocuments.length) {
+    if (!nextKyc.aadhaarImage) {
       return res.status(400).json({
         success: false,
-        message: "Upload all required Dealer KYC documents",
-        missingDocuments,
+        message: "Upload an Aadhaar image or PDF",
+        missingDocuments: ["Aadhaar"],
       });
     }
 

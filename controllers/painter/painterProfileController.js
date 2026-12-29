@@ -104,14 +104,11 @@ const submitMyKyc = async (req, res) => {
       gstNumber = "",
       shopActLicenceNumber = "",
     } = req.body || {};
-    if (!/^\d{12}$/.test(String(aadhaarNumber).trim())) {
+    if (aadhaarNumber && !/^\d{12}$/.test(String(aadhaarNumber).trim())) {
       return res.status(400).json({ success: false, message: "Enter a valid 12-digit Aadhaar number" });
     }
-    if (!String(bankAccountNumber).trim() || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(String(ifscCode).trim().toUpperCase())) {
-      return res.status(400).json({ success: false, message: "Enter a bank account number and valid IFSC code" });
-    }
-    if (!String(accountHolder).trim() || !String(bankName).trim()) {
-      return res.status(400).json({ success: false, message: "Enter the bank account holder and bank name" });
+    if (ifscCode && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(String(ifscCode).trim().toUpperCase())) {
+      return res.status(400).json({ success: false, message: "Enter a valid IFSC code" });
     }
     if (panNumber && !/^[A-Z]{5}\d{4}[A-Z]$/.test(String(panNumber).trim().toUpperCase())) {
       return res.status(400).json({ success: false, message: "Enter a valid PAN number" });
@@ -144,12 +141,10 @@ const submitMyKyc = async (req, res) => {
     };
     const missingDocuments = [];
     if (!nextKyc.aadhaarImage) missingDocuments.push("Aadhaar");
-    if (!nextKyc.profilePhoto) missingDocuments.push("Profile Photo");
-    if (!nextKyc.bankPassbook) missingDocuments.push("Bank Passbook");
     if (missingDocuments.length) {
       return res.status(400).json({
         success: false,
-        message: "Upload all required Painter KYC documents",
+        message: "Upload an Aadhaar image or PDF",
         missingDocuments,
       });
     }

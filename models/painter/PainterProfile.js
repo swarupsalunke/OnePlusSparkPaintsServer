@@ -11,10 +11,12 @@ const registrationSourceSchema = new mongoose.Schema(
         "DEALER",
         "FRANCHISE",
         "SALES_EXECUTIVE",
+        "CAPTAIN",
       ],
       default: "UNKNOWN",
     },
     referenceId: { type: String, trim: true, default: "" },
+    captainId: { type: String, trim: true, default: "" },
     channelCode: { type: String, trim: true, default: "" },
     name: { type: String, trim: true, default: "" },
     assignedBy: {

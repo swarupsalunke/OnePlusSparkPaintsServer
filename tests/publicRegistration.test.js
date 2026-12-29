@@ -27,30 +27,34 @@ const userIdQuery = (result) => ({
   lean: async () => result,
 });
 
-test("Painter registration maps selected channel to the server's channel code", async () => {
+test("Painter registration links the entered Captain ID to its account", async () => {
   const originalUserFindOne = User.findOne;
   const originalUserCreate = User.create;
-  const originalStoreFindOne = Store.findOne;
   const originalPainterCreate = PainterProfile.create;
   const originalHash = bcrypt.hash;
-  const channelId = new mongoose.Types.ObjectId();
+  const captainObjectId = new mongoose.Types.ObjectId();
   const accountId = new mongoose.Types.ObjectId();
-  const store = { _id: channelId, storeName: "Central Store", storeCode: "ST-204" };
+  const captainId = "USR204";
+  const captain = {
+    _id: captainObjectId,
+    userId: captainId,
+    name: "Central Dealer",
+    role: "DEALER",
+  };
   let createdUser;
   let createdProfile;
 
-  User.findOne = (filter) => filter.$or
-    ? { select: async () => null }
-    : userIdQuery(null);
+  User.findOne = (filter) => {
+    if (filter.$or) return { select: async () => null };
+    if (filter.userId instanceof RegExp) return userIdQuery(null);
+    return {
+      select() { return this; },
+      lean: async () => filter.userId === captainId ? captain : null,
+    };
+  };
   User.create = async (data) => {
     createdUser = data;
     return { ...data, _id: accountId };
-  };
-  Store.findOne = (filter) => {
-    assert.equal(String(filter._id), String(channelId));
-    assert.equal(filter.status, "ACTIVE");
-    assert.deepEqual(filter.ownershipType, { $in: ["COMPANY_OWNED", ""] });
-    return { select() { return this; }, lean: async () => store };
   };
   PainterProfile.create = async (data) => { createdProfile = data; };
   bcrypt.hash = async () => "hashed-password";
@@ -63,10 +67,7 @@ test("Painter registration maps selected channel to the server's channel code", 
         name: "Painter Name",
         mobile: "9876543210",
         email: "PAINTER@EXAMPLE.COM",
-        channelType: "STORE",
-        channelId: String(channelId),
-        channelName: "Untrusted submitted name",
-        channelCode: "UNTRUSTED",
+        captainId: ` ${captainId} `,
         password: "painter-pass-123",
         confirmPassword: "painter-pass-123",
       },
@@ -78,16 +79,73 @@ test("Painter registration maps selected channel to the server's channel code", 
     assert.equal(createdUser.status, "ACTIVE");
     assert.equal(createdProfile.email, "painter@example.com");
     assert.deepEqual(createdProfile.registrationSource, {
-      type: "STORE",
-      referenceId: String(channelId),
-      channelCode: "ST-204",
-      name: "Central Store",
+      type: "DEALER",
+      referenceId: String(captainObjectId),
+      captainId,
+      name: "Central Dealer",
       assignedAt: createdProfile.registrationSource.assignedAt,
     });
   } finally {
     User.findOne = originalUserFindOne;
     User.create = originalUserCreate;
-    Store.findOne = originalStoreFindOne;
+    PainterProfile.create = originalPainterCreate;
+    bcrypt.hash = originalHash;
+  }
+});
+
+test("Painter registration supports Sales Executive and other Captain roles", async () => {
+  const originalUserFindOne = User.findOne;
+  const originalUserCreate = User.create;
+  const originalPainterCreate = PainterProfile.create;
+  const originalHash = bcrypt.hash;
+  let captain = null;
+  let createdProfile;
+
+  User.findOne = (filter) => {
+    if (filter.$or) return { select: async () => null };
+    if (filter.userId instanceof RegExp) return userIdQuery(null);
+    return {
+      select() { return this; },
+      lean: async () => captain,
+    };
+  };
+  User.create = async (data) => ({ ...data, _id: new mongoose.Types.ObjectId() });
+  PainterProfile.create = async (data) => { createdProfile = data; };
+  bcrypt.hash = async () => "hashed-password";
+
+  try {
+    for (const [role, sourceType] of [
+      ["SALES_EXECUTIVE", "SALES_EXECUTIVE"],
+      ["STORE_MANAGER", "CAPTAIN"],
+    ]) {
+      const captainObjectId = new mongoose.Types.ObjectId();
+      captain = {
+        _id: captainObjectId,
+        userId: `USR-${role}`,
+        name: "Captain Name",
+        role,
+      };
+      const res = response();
+      await authController.registerUser({
+        body: {
+          role: "PAINTER",
+          name: "Painter Name",
+          mobile: "9876543210",
+          email: `painter-${role.toLowerCase()}@example.com`,
+          captainId: captain.userId,
+          password: "painter-pass-123",
+          confirmPassword: "painter-pass-123",
+        },
+      }, res);
+
+      assert.equal(res.statusCode, 201);
+      assert.equal(createdProfile.registrationSource.type, sourceType);
+      assert.equal(createdProfile.registrationSource.referenceId, String(captainObjectId));
+      assert.equal(createdProfile.registrationSource.captainId, captain.userId);
+    }
+  } finally {
+    User.findOne = originalUserFindOne;
+    User.create = originalUserCreate;
     PainterProfile.create = originalPainterCreate;
     bcrypt.hash = originalHash;
   }
