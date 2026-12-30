@@ -3,6 +3,7 @@ const Attendance = require("../../models/superadmin/attendanceModel");
 const Employee = require("../../models/superadmin/employeeModel");
 const Store = require("../../models/superadmin/Store");
 const User = require("../../models/superadmin/User");
+const SalesExecutiveAttendance = require("../../models/salesExecutive/SalesExecutiveAttendance");
 
 // Mark or update attendance
 const markAttendance = async (req, res) => {
@@ -97,6 +98,70 @@ const markAttendance = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: "Failed to save attendance",
+            error: error.message,
+        });
+    }
+};
+
+// Sales executive field attendance (used by the admin Sales Visit Planning module)
+const getSalesExecutiveAttendance = async (req, res) => {
+    try {
+        const role = String(req.user?.role || "").toUpperCase();
+        if (!["SUPER_ADMIN", "DIRECTOR"].includes(role)) {
+            return res.status(403).json({
+                success: false,
+                message: "Only administrators can view sales executive attendance",
+            });
+        }
+
+        const { from, to, salesExecutive, status, search } = req.query;
+        const filter = {};
+
+        if (from || to) {
+            filter.date = {};
+            if (from) {
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) {
+                    return res.status(400).json({ success: false, message: "Invalid from date" });
+                }
+                filter.date.$gte = from;
+            }
+            if (to) {
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+                    return res.status(400).json({ success: false, message: "Invalid to date" });
+                }
+                filter.date.$lte = to;
+            }
+        }
+
+        if (salesExecutive) filter.salesExecutive = salesExecutive;
+        if (status && ["CHECKED_IN", "CHECKED_OUT"].includes(status)) {
+            filter.status = status;
+        }
+
+        let attendance = await SalesExecutiveAttendance.find(filter)
+            .populate("salesExecutive", "name userId mobile role status")
+            .sort({ date: -1, "checkIn.timestamp": -1 })
+            .lean();
+
+        if (search) {
+            const needle = String(search).trim().toLowerCase();
+            attendance = attendance.filter((record) => {
+                const executive = record.salesExecutive || {};
+                return [executive.name, executive.userId, executive.mobile]
+                    .some((value) => String(value || "").toLowerCase().includes(needle));
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            count: attendance.length,
+            attendance,
+        });
+    } catch (error) {
+        console.error("Get Sales Executive Attendance Error:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch sales executive attendance",
             error: error.message,
         });
     }
@@ -258,6 +323,7 @@ const approveAttendanceCorrection = async (req, res) => {
 module.exports = {
     markAttendance,
     getAttendance,
+    getSalesExecutiveAttendance,
     requestAttendanceCorrection,
     approveAttendanceCorrection,
 };
