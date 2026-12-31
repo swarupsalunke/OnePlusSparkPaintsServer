@@ -2,6 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const mongoose = require("mongoose");
 const Attendance = require("../models/salesExecutive/SalesExecutiveAttendance");
+const CentralAttendance = require("../models/superadmin/attendanceModel");
+const Store = require("../models/superadmin/Store");
 const attendanceRouter = require("../routes/salesExecutive/salesExecutiveAttendanceRoutes");
 const {
   checkIn,
@@ -64,6 +66,9 @@ test("check-in stores validated GPS coordinates and the uploaded media URL", asy
   const originals = {
     findOne: Attendance.findOne,
     create: Attendance.create,
+    findOneAndUpdate: Attendance.findOneAndUpdate,
+    storeFind: Store.find,
+    centralFindOneAndUpdate: CentralAttendance.findOneAndUpdate,
   };
   const executiveId = new mongoose.Types.ObjectId().toString();
   const res = response();
@@ -71,6 +76,9 @@ test("check-in stores validated GPS coordinates and the uploaded media URL", asy
   try {
     Attendance.findOne = async () => null;
     Attendance.create = async (record) => record;
+    Attendance.findOneAndUpdate = async () => {};
+    CentralAttendance.findOneAndUpdate = async () => {};
+    Store.find = () => ({ select: () => ({ lean: async () => [] }) });
 
     await checkIn(
       {
@@ -93,6 +101,9 @@ test("check-in stores validated GPS coordinates and the uploaded media URL", asy
   } finally {
     Attendance.findOne = originals.findOne;
     Attendance.create = originals.create;
+    Attendance.findOneAndUpdate = originals.findOneAndUpdate;
+    CentralAttendance.findOneAndUpdate = originals.centralFindOneAndUpdate;
+    Store.find = originals.storeFind;
   }
 });
 
@@ -138,6 +149,9 @@ test("check-in rejects invalid coordinates and handles concurrent duplicate subm
 
 test("check-out accepts valid zero coordinates and persists the attendance", async () => {
   const originalFindOne = Attendance.findOne;
+  const originalFindOneAndUpdate = Attendance.findOneAndUpdate;
+  const originalStoreFind = Store.find;
+  const originalCentralFindOneAndUpdate = CentralAttendance.findOneAndUpdate;
   const executiveId = new mongoose.Types.ObjectId().toString();
   const attendance = {
     status: "CHECKED_IN",
@@ -146,6 +160,9 @@ test("check-out accepts valid zero coordinates and persists the attendance", asy
   const res = response();
 
   try {
+    Attendance.findOneAndUpdate = async () => {};
+    CentralAttendance.findOneAndUpdate = async () => {};
+    Store.find = () => ({ select: () => ({ lean: async () => [] }) });
     Attendance.findOne = async (filter) => {
       assert.equal(filter.salesExecutive, executiveId);
       assert.equal(filter.date, getTodayDate());
@@ -165,6 +182,21 @@ test("check-out accepts valid zero coordinates and persists the attendance", asy
     assert.equal(attendance.checkOut.latitude, 0);
     assert.equal(attendance.checkOut.longitude, 0);
 
+    const checkoutWithoutGps = {
+      status: "CHECKED_IN",
+      checkIn: { timestamp: new Date(Date.now() - 3600000) },
+      save: async () => {},
+    };
+    Attendance.findOne = async () => checkoutWithoutGps;
+    const noGpsResponse = response();
+    await checkOut(
+      { user: { userId: executiveId }, body: {} },
+      noGpsResponse
+    );
+    assert.equal(noGpsResponse.code, 200);
+    assert.equal(checkoutWithoutGps.status, "CHECKED_OUT");
+    assert.equal(checkoutWithoutGps.checkOut.latitude, null);
+
     Attendance.findOne = async () => null;
     const missingCheckInResponse = response();
     await checkOut(
@@ -177,6 +209,9 @@ test("check-out accepts valid zero coordinates and persists the attendance", asy
     assert.equal(missingCheckInResponse.code, 400);
   } finally {
     Attendance.findOne = originalFindOne;
+    Attendance.findOneAndUpdate = originalFindOneAndUpdate;
+    CentralAttendance.findOneAndUpdate = originalCentralFindOneAndUpdate;
+    Store.find = originalStoreFind;
   }
 });
 

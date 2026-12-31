@@ -1,6 +1,11 @@
 const SalesExecutiveAttendance = require("../../models/salesExecutive/SalesExecutiveAttendance");
 const Attendance = require("../../models/superadmin/attendanceModel");
 const Store = require("../../models/superadmin/Store");
+const {
+  closeActiveStop,
+  getTrackingConfig,
+  recordLocation,
+} = require("../../services/salesExecutiveTrackingService");
 
 const ATTENDANCE_TIME_ZONE = "Asia/Kolkata";
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -94,13 +99,26 @@ const isValidDate = (value) => {
 const checkIn = async (req, res) => {
   try {
     const salesExecutiveId = req.user.userId;
-    const { latitude, longitude, remarks } = req.body;
+    const { latitude, longitude, accuracy, speed, remarks } = req.body;
     const coordinates = parseCoordinates({ latitude, longitude });
 
     if (!coordinates) {
       return res.status(400).json({
         success: false,
         message: "A valid GPS location is mandatory for check-in",
+      });
+    }
+    const trackingConfig = getTrackingConfig();
+    if (accuracy != null && (!Number.isFinite(Number(accuracy)) || Number(accuracy) < 0 || Number(accuracy) > trackingConfig.maxAccuracyMeters)) {
+      return res.status(400).json({
+        success: false,
+        message: `Please wait for GPS accuracy of ${trackingConfig.maxAccuracyMeters} metres or better`,
+      });
+    }
+    if (speed != null && (!Number.isFinite(Number(speed)) || Number(speed) < 0 || Number(speed) > trackingConfig.maxSpeedMetersPerSecond)) {
+      return res.status(400).json({
+        success: false,
+        message: "GPS speed is outside the accepted range",
       });
     }
 
@@ -141,6 +159,8 @@ const checkIn = async (req, res) => {
         checkIn: {
           timestamp: new Date(),
           ...coordinates,
+          accuracy: accuracy == null ? null : Number(accuracy),
+          speed: speed == null || !Number.isFinite(Number(speed)) ? null : Number(speed),
           selfie: selfiePath,
           remarks: typeof remarks === "string" ? remarks.trim() : "",
         },
@@ -152,6 +172,13 @@ const checkIn = async (req, res) => {
         status: "CHECKED_IN",
         checkIn: attendance.checkIn.timestamp,
         remarks: attendance.checkIn.remarks,
+      });
+      const io = req.app?.get("io");
+      io?.to("live-location-admins").emit("tracking:attendance", {
+        salesExecutiveId,
+        attendanceId: attendance._id,
+        status: attendance.status,
+        attendance,
       });
     } catch (error) {
       if (error.code === 11000) {
@@ -183,8 +210,18 @@ const checkIn = async (req, res) => {
 const checkOut = async (req, res) => {
   try {
     const salesExecutiveId = req.user.userId;
-    const { latitude, longitude } = req.body;
-    const coordinates = parseCoordinates({ latitude, longitude });
+    const { latitude, longitude, accuracy, speed } = req.body;
+    const hasCoordinates = latitude != null || longitude != null;
+    const coordinates = hasCoordinates
+      ? parseCoordinates({ latitude, longitude })
+      : null;
+
+    if (hasCoordinates && !coordinates) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid check-out GPS coordinates",
+      });
+    }
 
     const today = getTodayDate();
 
@@ -207,17 +244,40 @@ const checkOut = async (req, res) => {
       });
     }
 
-    if (!coordinates) {
-      return res.status(400).json({
-        success: false,
-        message: "A valid GPS location is mandatory for check-out",
+    const checkOutTimestamp = new Date();
+    const gpsAccuracy = accuracy == null ? null : Number(accuracy);
+    const validAccuracy =
+      gpsAccuracy == null ||
+      (Number.isFinite(gpsAccuracy) && gpsAccuracy <= getTrackingConfig().maxAccuracyMeters);
+    const gpsSpeed = speed == null ? null : Number(speed);
+    const validSpeed =
+      gpsSpeed == null ||
+      (Number.isFinite(gpsSpeed) && gpsSpeed >= 0 && gpsSpeed <= getTrackingConfig().maxSpeedMetersPerSecond);
+    let finalLocationAccepted = false;
+    if (coordinates && validAccuracy && validSpeed) {
+      const result = recordLocation(attendance, {
+        ...coordinates,
+        accuracy: gpsAccuracy,
+        speed: gpsSpeed,
+        timestamp: req.body.timestamp || checkOutTimestamp,
       });
+      finalLocationAccepted = result.accepted;
+      if (!result.accepted) console.warn("Check-out GPS point was ignored:", result.message);
     }
-
     attendance.checkOut = {
-      timestamp: new Date(),
-      ...coordinates,
+      timestamp: checkOutTimestamp,
+      ...(finalLocationAccepted ? coordinates : { latitude: null, longitude: null }),
+      accuracy: finalLocationAccepted ? gpsAccuracy : null,
+      speed: finalLocationAccepted ? gpsSpeed : null,
     };
+    closeActiveStop(attendance, checkOutTimestamp);
+    attendance.workingTimeSeconds = Math.max(
+      0,
+      Math.floor(
+        (checkOutTimestamp.getTime() -
+          new Date(attendance.checkIn?.timestamp || checkOutTimestamp).getTime()) / 1000
+      )
+    );
 
     attendance.status = "CHECKED_OUT";
 
@@ -229,6 +289,13 @@ const checkOut = async (req, res) => {
       checkIn: attendance.checkIn?.timestamp,
       checkOut: attendance.checkOut?.timestamp,
       remarks: attendance.checkIn?.remarks,
+    });
+    const io = req.app?.get("io");
+    io?.to("live-location-admins").emit("tracking:attendance", {
+      salesExecutiveId,
+      attendanceId: attendance._id,
+      status: attendance.status,
+      attendance,
     });
 
     return res.status(200).json({
@@ -250,7 +317,7 @@ const checkOut = async (req, res) => {
 const updateLiveLocation = async (req, res) => {
   try {
     const salesExecutiveId = req.user.userId;
-    const { latitude, longitude } = req.body;
+    const { latitude, longitude, accuracy, speed, timestamp } = req.body;
     const coordinates = parseCoordinates({ latitude, longitude });
 
     if (!coordinates) {
@@ -275,17 +342,43 @@ const updateLiveLocation = async (req, res) => {
       });
     }
 
-    attendance.liveLocation = {
+    const result = recordLocation(attendance, {
       ...coordinates,
-      updatedAt: new Date(),
-    };
+      accuracy,
+      speed,
+      timestamp,
+    });
+    if (!result.accepted) {
+      return res.status(422).json({
+        success: false,
+        message: result.message,
+      });
+    }
 
     await attendance.save();
+    const io = req.app?.get("io");
+    io?.to("live-location-admins").emit("tracking:location", {
+      salesExecutiveId,
+      attendanceId: attendance._id,
+      status: attendance.status,
+      liveLocation: attendance.liveLocation,
+      traveledDistanceKm: attendance.traveledDistanceKm,
+      movementTimeSeconds: attendance.movementTimeSeconds,
+      stoppedTimeSeconds: attendance.stoppedTimeSeconds,
+      stopHistory: attendance.stopHistory,
+      activeStop: attendance.activeStop,
+      signalGaps: attendance.signalGaps,
+      currentRouteSegment: attendance.currentRouteSegment,
+      locationHistory: result.duplicate ? undefined : [result.point],
+    });
 
     return res.status(200).json({
       success: true,
       message: "Live location updated",
       liveLocation: attendance.liveLocation,
+      traveledDistanceKm: attendance.traveledDistanceKm,
+      movementTimeSeconds: attendance.movementTimeSeconds,
+      stoppedTimeSeconds: attendance.stoppedTimeSeconds,
     });
   } catch (error) {
     console.error("Live Location Update Error:", error);

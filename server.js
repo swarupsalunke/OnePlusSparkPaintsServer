@@ -8,6 +8,10 @@ const { Server } = require("socket.io");
 const jwt = require("jsonwebtoken");
 const User = require("./models/superadmin/User");
 const Conversation = require("./models/superadmin/Conversation");
+const {
+  setSalesExecutiveConnection,
+  isSalesExecutiveConnected,
+} = require("./services/liveTrackingConnections");
 
 const connectDB = require("./config/db");
 const { seedSparkClubDefaults } = require("./utils/sparkClubDefaults");
@@ -46,6 +50,7 @@ const advanceSalaryRoutes = require("./routes/superadmin/advanceSalaryRoutes");
 const leaveRoutes = require("./routes/superadmin/leaveRoutes");
 const employeeRoutes = require("./routes/superadmin/employeeRoutes");
 const attendanceRoutes = require("./routes/superadmin/attendanceRoutes");
+const salesExecutiveTrackingRoutes = require("./routes/superadmin/salesExecutiveTrackingRoutes");
 const payrollRoutes = require("./routes/superadmin/payrollRoutes");
 const commissionRoutes = require("./routes/superadmin/commissionRoutes");
 const notificationRoutes = require("./routes/superadmin/notificationRoutes");
@@ -203,6 +208,36 @@ io.on("connection", (socket) => {
 
   // Join personal room
   socket.join(socket.user.userId.toString());
+  const socketRole = String(socket.user.role || "").toUpperCase();
+  const socketUserId = String(socket.user.userId);
+  if (["SUPER_ADMIN", "DIRECTOR"].includes(socketRole)) {
+    void User.findOne({
+      _id: socketUserId,
+      role: { $in: ["SUPER_ADMIN", "DIRECTOR"] },
+      status: "ACTIVE",
+    }).then((user) => {
+      if (user && socket.connected) socket.join("live-location-admins");
+    }).catch((error) => {
+      console.error("Live tracking socket authorization failed:", error.message);
+    });
+  }
+  if (socketRole === "SALES_EXECUTIVE") {
+    void User.findOne({
+      _id: socketUserId,
+      role: "SALES_EXECUTIVE",
+      status: "ACTIVE",
+    }).then((user) => {
+      if (!user || !socket.connected) return;
+      socket.data.trackingConnectionRegistered = true;
+      setSalesExecutiveConnection(socketUserId, true);
+      io.to("live-location-admins").emit("tracking:connection", {
+        salesExecutiveId: socketUserId,
+        connected: true,
+      });
+    }).catch((error) => {
+      console.error("Sales tracking socket authorization failed:", error.message);
+    });
+  }
 
   // JOIN CONVERSATION - WITH ACCESS CHECK
   socket.on("join_conversation", async (conversationId, callback) => {
@@ -291,6 +326,15 @@ io.on("connection", (socket) => {
 
   // DISCONNECT
   socket.on("disconnect", () => {
+    if (socketRole === "SALES_EXECUTIVE" && socket.data.trackingConnectionRegistered) {
+      setSalesExecutiveConnection(socketUserId, false);
+      if (!isSalesExecutiveConnected(socketUserId)) {
+        io.to("live-location-admins").emit("tracking:connection", {
+          salesExecutiveId: socketUserId,
+          connected: false,
+        });
+      }
+    }
     console.log("User disconnected:", socket.user.userId);
   });
 });
@@ -338,6 +382,7 @@ app.use("/api/advance-salary", advanceSalaryRoutes);
 app.use("/api/leaves", leaveRoutes);
 app.use("/api/hr/employees", employeeRoutes);
 app.use("/api/hr/attendance", attendanceRoutes);
+app.use("/api/sales-executive/tracking", salesExecutiveTrackingRoutes);
 app.use("/api/hr/payroll", payrollRoutes);
 app.use("/api/commissions", commissionRoutes);
 app.use("/api/notifications", notificationRoutes);
