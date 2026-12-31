@@ -83,7 +83,7 @@ test("check-in stores validated GPS coordinates and the uploaded media URL", asy
     await checkIn(
       {
         user: { userId: executiveId },
-        body: { latitude: "0", longitude: "0", remarks: "Morning visit" },
+        body: { latitude: "0", longitude: "0", accuracy: "125", remarks: "Morning visit" },
         file: { path: "https://res.cloudinary.com/example/attendance.jpg" },
       },
       res
@@ -93,6 +93,7 @@ test("check-in stores validated GPS coordinates and the uploaded media URL", asy
     assert.equal(res.body.attendance.salesExecutive, executiveId);
     assert.equal(res.body.attendance.checkIn.latitude, 0);
     assert.equal(res.body.attendance.checkIn.longitude, 0);
+    assert.equal(res.body.attendance.checkIn.accuracy, 125);
     assert.equal(
       res.body.attendance.checkIn.selfie,
       "https://res.cloudinary.com/example/attendance.jpg"
@@ -145,6 +146,21 @@ test("check-in rejects invalid coordinates and handles concurrent duplicate subm
     Attendance.findOne = originals.findOne;
     Attendance.create = originals.create;
   }
+});
+
+test("check-in accepts a usable initial GPS fix but rejects accuracy worse than its separate limit", async () => {
+  const inaccurateResponse = response();
+  await checkIn(
+    {
+      user: { userId: new mongoose.Types.ObjectId().toString() },
+      body: { latitude: 18.5, longitude: 73.8, accuracy: 201 },
+      file: { path: "selfie.jpg" },
+    },
+    inaccurateResponse
+  );
+
+  assert.equal(inaccurateResponse.code, 400);
+  assert.match(inaccurateResponse.body.message, /200 metres or better/);
 });
 
 test("check-out accepts valid zero coordinates and persists the attendance", async () => {

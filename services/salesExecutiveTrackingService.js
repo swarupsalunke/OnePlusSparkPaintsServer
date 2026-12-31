@@ -2,6 +2,7 @@ const EARTH_RADIUS_METERS = 6371000;
 
 const getTrackingConfig = () => ({
   maxAccuracyMeters: Number(process.env.LOCATION_MAX_ACCURACY_METERS || 50),
+  checkInMaxAccuracyMeters: Number(process.env.LOCATION_CHECK_IN_MAX_ACCURACY_METERS || 200),
   maxSpeedMetersPerSecond: Number(process.env.LOCATION_MAX_SPEED_METERS_PER_SECOND || 55),
   maxSignalGapSeconds: Number(process.env.LOCATION_SIGNAL_GAP_SECONDS || 120),
   stopRadiusMeters: Number(process.env.LOCATION_STOP_RADIUS_METERS || 50),

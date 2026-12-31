@@ -109,10 +109,10 @@ const checkIn = async (req, res) => {
       });
     }
     const trackingConfig = getTrackingConfig();
-    if (accuracy != null && (!Number.isFinite(Number(accuracy)) || Number(accuracy) < 0 || Number(accuracy) > trackingConfig.maxAccuracyMeters)) {
+    if (accuracy != null && (!Number.isFinite(Number(accuracy)) || Number(accuracy) < 0 || Number(accuracy) > trackingConfig.checkInMaxAccuracyMeters)) {
       return res.status(400).json({
         success: false,
-        message: `Please wait for GPS accuracy of ${trackingConfig.maxAccuracyMeters} metres or better`,
+        message: `Check-in GPS accuracy must be ${trackingConfig.checkInMaxAccuracyMeters} metres or better. Enable precise location and try again.`,
       });
     }
     if (speed != null && (!Number.isFinite(Number(speed)) || Number(speed) < 0 || Number(speed) > trackingConfig.maxSpeedMetersPerSecond)) {
