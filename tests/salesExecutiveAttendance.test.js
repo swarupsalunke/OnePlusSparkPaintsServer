@@ -136,7 +136,7 @@ test("check-in rejects invalid coordinates and handles concurrent duplicate subm
     await checkIn(
       {
         user: { userId: new mongoose.Types.ObjectId().toString() },
-        body: { latitude: 28.6, longitude: 77.2 },
+        body: { latitude: 28.6, longitude: 77.2, accuracy: 10 },
         file: { path: "selfie.jpg" },
       },
       duplicateResponse
@@ -145,6 +145,28 @@ test("check-in rejects invalid coordinates and handles concurrent duplicate subm
   } finally {
     Attendance.findOne = originals.findOne;
     Attendance.create = originals.create;
+  }
+});
+
+test("check-in rejects a missing selfie even when GPS is valid", async () => {
+  const originalCreate = Attendance.create;
+  try {
+    let created = false;
+    Attendance.create = async () => {
+      created = true;
+      return {};
+    };
+    const res = response();
+    await checkIn({
+      user: { userId: new mongoose.Types.ObjectId().toString() },
+      body: { latitude: 18.5, longitude: 73.8, accuracy: 10 },
+    }, res);
+
+    assert.equal(res.code, 400);
+    assert.match(res.body.message, /Selfie is mandatory/);
+    assert.equal(created, false);
+  } finally {
+    Attendance.create = originalCreate;
   }
 });
 
@@ -160,7 +182,20 @@ test("check-in accepts a usable initial GPS fix but rejects accuracy worse than 
   );
 
   assert.equal(inaccurateResponse.code, 400);
-  assert.match(inaccurateResponse.body.message, /200 metres or better/);
+  assert.match(inaccurateResponse.body.message, /within 200 metres/);
+
+  for (const invalidAccuracy of ["", "undefined", "NaN", "-1", "Infinity"]) {
+    const invalidResponse = response();
+    await checkIn(
+      {
+        user: { userId: new mongoose.Types.ObjectId().toString() },
+        body: { latitude: 18.5, longitude: 73.8, accuracy: invalidAccuracy },
+        file: { path: "selfie.jpg" },
+      },
+      invalidResponse
+    );
+    assert.equal(invalidResponse.code, 400);
+  }
 });
 
 test("check-out accepts valid zero coordinates and persists the attendance", async () => {
@@ -170,13 +205,19 @@ test("check-out accepts valid zero coordinates and persists the attendance", asy
   const originalCentralFindOneAndUpdate = CentralAttendance.findOneAndUpdate;
   const executiveId = new mongoose.Types.ObjectId().toString();
   const attendance = {
+    _id: new mongoose.Types.ObjectId(),
     status: "CHECKED_IN",
     save: async () => {},
   };
+  let persistedAttendance = attendance;
   const res = response();
 
   try {
-    Attendance.findOneAndUpdate = async () => {};
+    Attendance.findOneAndUpdate = async (filter, update) => {
+      if (filter.status !== "CHECKED_IN") return null;
+      Object.assign(persistedAttendance, update.$set);
+      return persistedAttendance;
+    };
     CentralAttendance.findOneAndUpdate = async () => {};
     Store.find = () => ({ select: () => ({ lean: async () => [] }) });
     Attendance.findOne = async (filter) => {
@@ -188,7 +229,7 @@ test("check-out accepts valid zero coordinates and persists the attendance", asy
     await checkOut(
       {
         user: { userId: executiveId },
-        body: { latitude: 0, longitude: 0 },
+        body: { latitude: 0, longitude: 0, accuracy: 5 },
       },
       res
     );
@@ -199,10 +240,12 @@ test("check-out accepts valid zero coordinates and persists the attendance", asy
     assert.equal(attendance.checkOut.longitude, 0);
 
     const checkoutWithoutGps = {
+      _id: new mongoose.Types.ObjectId(),
       status: "CHECKED_IN",
       checkIn: { timestamp: new Date(Date.now() - 3600000) },
       save: async () => {},
     };
+    persistedAttendance = checkoutWithoutGps;
     Attendance.findOne = async () => checkoutWithoutGps;
     const noGpsResponse = response();
     await checkOut(
@@ -218,7 +261,7 @@ test("check-out accepts valid zero coordinates and persists the attendance", asy
     await checkOut(
       {
         user: { userId: executiveId },
-        body: { latitude: 28.6, longitude: 77.2 },
+        body: { latitude: 28.6, longitude: 77.2, accuracy: 10 },
       },
       missingCheckInResponse
     );
@@ -317,7 +360,7 @@ test("live-location updates require an active check-in and validate coordinates"
     await updateLiveLocation(
       {
         user: { userId: executiveId },
-        body: { latitude: 0, longitude: 0 },
+        body: { latitude: 0, longitude: 0, accuracy: 10 },
       },
       res
     );

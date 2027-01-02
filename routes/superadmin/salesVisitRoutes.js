@@ -29,10 +29,15 @@ const {
   deleteRoute,
 
   getVisitHistory,
+  getVisitReport,
+  deleteMeeting,
 } = require("../../controllers/superadmin/salesVisitController");
 const salesVisitUpload = require("../../middleware/salesVisitUpload");
+const authMiddleware = require("../../middleware/authMiddleware");
+const roleMiddleware = require("../../middleware/roleMiddleware");
 
 const router = express.Router();
+router.use(authMiddleware, roleMiddleware("SUPER_ADMIN", "DIRECTOR"));
 
 
 // =====================================================
@@ -53,6 +58,8 @@ router.get(
   "/history",
   getVisitHistory
 );
+router.get("/report", getVisitReport);
+router.delete("/:id/meetings/:meetingId", deleteMeeting);
 
 
 // =====================================================

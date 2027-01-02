@@ -84,6 +84,13 @@ const parseCoordinates = ({ latitude, longitude }) => {
   return { latitude: parsedLatitude, longitude: parsedLongitude };
 };
 
+const parseOptionalNumber = (value) => {
+  if (value == null) return null;
+  if (typeof value === "string" && !value.trim()) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
 const isValidDate = (value) => {
   if (typeof value !== "string" || !DATE_PATTERN.test(value)) return false;
   const [year, month, day] = value.split("-").map(Number);
@@ -101,6 +108,8 @@ const checkIn = async (req, res) => {
     const salesExecutiveId = req.user.userId;
     const { latitude, longitude, accuracy, speed, remarks } = req.body;
     const coordinates = parseCoordinates({ latitude, longitude });
+    const parsedAccuracy = parseOptionalNumber(accuracy);
+    const parsedSpeed = parseOptionalNumber(speed);
 
     if (!coordinates) {
       return res.status(400).json({
@@ -109,13 +118,13 @@ const checkIn = async (req, res) => {
       });
     }
     const trackingConfig = getTrackingConfig();
-    if (accuracy != null && (!Number.isFinite(Number(accuracy)) || Number(accuracy) < 0 || Number(accuracy) > trackingConfig.checkInMaxAccuracyMeters)) {
+    if (parsedAccuracy == null || parsedAccuracy < 0 || parsedAccuracy > trackingConfig.checkInMaxAccuracyMeters) {
       return res.status(400).json({
         success: false,
-        message: `Check-in GPS accuracy must be ${trackingConfig.checkInMaxAccuracyMeters} metres or better. Enable precise location and try again.`,
+        message: `Valid check-in GPS accuracy within ${trackingConfig.checkInMaxAccuracyMeters} metres is required. Enable precise location and try again.`,
       });
     }
-    if (speed != null && (!Number.isFinite(Number(speed)) || Number(speed) < 0 || Number(speed) > trackingConfig.maxSpeedMetersPerSecond)) {
+    if (speed != null && (parsedSpeed == null || parsedSpeed < 0 || parsedSpeed > trackingConfig.maxSpeedMetersPerSecond)) {
       return res.status(400).json({
         success: false,
         message: "GPS speed is outside the accepted range",
@@ -137,7 +146,7 @@ const checkIn = async (req, res) => {
     });
 
     if (existingAttendance) {
-      return res.status(400).json({
+      return res.status(409).json({
         success: false,
         message: "Check-in already completed for today",
       });
@@ -159,8 +168,8 @@ const checkIn = async (req, res) => {
         checkIn: {
           timestamp: new Date(),
           ...coordinates,
-          accuracy: accuracy == null ? null : Number(accuracy),
-          speed: speed == null || !Number.isFinite(Number(speed)) ? null : Number(speed),
+          accuracy: parsedAccuracy,
+          speed: parsedSpeed,
           selfie: selfiePath,
           remarks: typeof remarks === "string" ? remarks.trim() : "",
         },
@@ -225,7 +234,7 @@ const checkOut = async (req, res) => {
 
     const today = getTodayDate();
 
-    const attendance = await SalesExecutiveAttendance.findOne({
+    let attendance = await SalesExecutiveAttendance.findOne({
       salesExecutive: salesExecutiveId,
       date: today,
     });
@@ -238,7 +247,7 @@ const checkOut = async (req, res) => {
     }
 
     if (attendance.status === "CHECKED_OUT") {
-      return res.status(400).json({
+      return res.status(409).json({
         success: false,
         message: "Check-out already completed for today",
       });
@@ -247,8 +256,9 @@ const checkOut = async (req, res) => {
     const checkOutTimestamp = new Date();
     const gpsAccuracy = accuracy == null ? null : Number(accuracy);
     const validAccuracy =
-      gpsAccuracy == null ||
-      (Number.isFinite(gpsAccuracy) && gpsAccuracy <= getTrackingConfig().maxAccuracyMeters);
+      Number.isFinite(gpsAccuracy) &&
+      gpsAccuracy >= 0 &&
+      gpsAccuracy <= getTrackingConfig().maxAccuracyMeters;
     const gpsSpeed = speed == null ? null : Number(speed);
     const validSpeed =
       gpsSpeed == null ||
@@ -281,7 +291,33 @@ const checkOut = async (req, res) => {
 
     attendance.status = "CHECKED_OUT";
 
-    await attendance.save();
+    const savedAttendance = await SalesExecutiveAttendance.findOneAndUpdate(
+      { _id: attendance._id, status: "CHECKED_IN" },
+      {
+        $set: {
+          status: attendance.status,
+          checkOut: attendance.checkOut,
+          liveLocation: attendance.liveLocation,
+          locationHistory: attendance.locationHistory,
+          signalGaps: attendance.signalGaps,
+          currentRouteSegment: attendance.currentRouteSegment,
+          traveledDistanceKm: attendance.traveledDistanceKm,
+          movementTimeSeconds: attendance.movementTimeSeconds,
+          workingTimeSeconds: attendance.workingTimeSeconds,
+          stoppedTimeSeconds: attendance.stoppedTimeSeconds,
+          stopHistory: attendance.stopHistory,
+          activeStop: attendance.activeStop,
+        },
+      },
+      { returnDocument: "after", runValidators: true }
+    );
+    if (!savedAttendance) {
+      return res.status(409).json({
+        success: false,
+        message: "Check-out already completed. Refresh attendance and try again.",
+      });
+    }
+    attendance = savedAttendance;
     await syncCentralAttendance({
       salesExecutiveId,
       today,
@@ -319,11 +355,12 @@ const updateLiveLocation = async (req, res) => {
     const salesExecutiveId = req.user.userId;
     const { latitude, longitude, accuracy, speed, timestamp } = req.body;
     const coordinates = parseCoordinates({ latitude, longitude });
+    const parsedAccuracy = parseOptionalNumber(accuracy);
 
-    if (!coordinates) {
+    if (!coordinates || parsedAccuracy == null || parsedAccuracy < 0) {
       return res.status(400).json({
         success: false,
-        message: "A valid GPS location is required",
+        message: "Valid GPS coordinates and accuracy are required",
       });
     }
 

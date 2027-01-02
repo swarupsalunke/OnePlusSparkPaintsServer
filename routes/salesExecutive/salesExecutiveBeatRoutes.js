@@ -6,7 +6,11 @@ const {
   getMyVisits,
   requireAssignedVisit,
   startVisit,
+  checkOutVisit,
   updateVisitDetails,
+  getVisitMeetings,
+  addMeeting,
+  updateMeeting,
 } = require("../../controllers/salesExecutive/salesExecutiveBeatController");
 
 const authMiddleware = require("../../middleware/authMiddleware");
@@ -16,7 +20,12 @@ const multer = require("multer");
 
 router.use(authMiddleware, roleMiddleware("SALES_EXECUTIVE"), resolveExecutive);
 router.get("/my-visits", getMyVisits);
+router.post("/:id/check-in", requireAssignedVisit, startVisit);
 router.patch("/:id/start", requireAssignedVisit, startVisit);
+router.post("/:id/check-out", requireAssignedVisit, checkOutVisit);
+router.get("/:id/meetings", requireAssignedVisit, getVisitMeetings);
+router.post("/:id/meetings", requireAssignedVisit, addMeeting);
+router.put("/:id/meetings/:meetingId", requireAssignedVisit, updateMeeting);
 router.patch("/:id/details", requireAssignedVisit, (req, res, next) => {
   salesVisitUpload.single("visitPhoto")(req, res, (error) => {
     if (!error) return next();

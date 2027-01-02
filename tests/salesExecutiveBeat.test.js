@@ -5,6 +5,7 @@ const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
 const User = require("../models/superadmin/User");
 const Visit = require("../models/superadmin/Visit");
+const Route = require("../models/superadmin/Route");
 const routes = require("../routes/salesExecutive/salesExecutiveBeatRoutes");
 
 test("beat plan lists and updates only assigned visits and validates visit details", async () => {
@@ -14,6 +15,7 @@ test("beat plan lists and updates only assigned visits and validates visit detai
     [Visit, "find"],
     [Visit, "findOne"],
     [Visit, "findOneAndUpdate"],
+    [Route, "find"],
   ].map(([model, method]) => [model, method, model[method]]);
   const previousSecret = process.env.JWT_SECRET;
   const executiveId = new mongoose.Types.ObjectId().toString();
@@ -35,6 +37,7 @@ test("beat plan lists and updates only assigned visits and validates visit detai
       lastFilter = filter;
       return { sort: async () => filter.assignedTo.$in.includes(visit.assignedTo) ? [visit] : [] };
     };
+    Route.find = () => ({ sort: async () => [] });
     Visit.findOne = (filter) => ({
       select: async () =>
         filter._id === visitId && filter.assignedTo.$in.includes(visit.assignedTo) ? visit : null,
@@ -42,8 +45,11 @@ test("beat plan lists and updates only assigned visits and validates visit detai
     Visit.findOneAndUpdate = async (filter, update) => {
       lastFilter = filter;
       lastUpdate = update.$set;
+      const allowedStatuses = Array.isArray(filter.visitStatus?.$in)
+        ? filter.visitStatus.$in
+        : filter.visitStatus ? [filter.visitStatus] : null;
       if (filter._id !== visitId || !filter.assignedTo.$in.includes(visit.assignedTo) ||
-          (filter.visitStatus && filter.visitStatus !== visit.visitStatus)) return null;
+          (allowedStatuses && !allowedStatuses.includes(visit.visitStatus))) return null;
       visit = { ...visit, ...update.$set };
       return visit;
     };
@@ -76,10 +82,18 @@ test("beat plan lists and updates only assigned visits and validates visit detai
     duplicateName = false;
 
     assert.equal((await fetch(`${base}/${otherId}/start`, { method: "PATCH", headers })).status, 404);
-    result = await fetch(`${base}/${visitId}/start`, { method: "PATCH", headers });
+    result = await fetch(`${base}/${visitId}/check-in`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ latitude: 19.1, longitude: 72.9, accuracy: 18 }),
+    });
     assert.equal(result.status, 200);
     assert.equal((await result.json()).visit.visitStatus, "IN_PROGRESS");
-    assert.equal((await fetch(`${base}/${visitId}/start`, { method: "PATCH", headers })).status, 409);
+    assert.equal((await fetch(`${base}/${visitId}/check-in`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ latitude: 19.1, longitude: 72.9, accuracy: 18 }),
+    })).status, 409);
 
     const invalid = new FormData();
     invalid.append("latitude", "91");
@@ -93,12 +107,11 @@ test("beat plan lists and updates only assigned visits and validates visit detai
     assert.equal(result.status, 400);
 
     const invalidStatus = new FormData();
-    invalidStatus.append("visitStatus", "INVALID");
+    invalidStatus.append("visitStatus", "COMPLETED");
     result = await fetch(`${base}/${visitId}/details`, { method: "PATCH", headers, body: invalidStatus });
     assert.equal(result.status, 400);
 
     const data = new FormData();
-    data.append("visitStatus", "COMPLETED");
     data.append("meetingNotes", "Met customer");
     data.append("followUpDate", "");
     data.append("latitude", "19.1");
@@ -106,7 +119,7 @@ test("beat plan lists and updates only assigned visits and validates visit detai
     data.append("assignedTo", "someone else");
     result = await fetch(`${base}/${visitId}/details`, { method: "PATCH", headers, body: data });
     assert.equal(result.status, 200);
-    assert.equal(lastUpdate.visitStatus, "COMPLETED");
+    assert.equal(lastUpdate.visitStatus, undefined);
     assert.equal(lastUpdate.followUpDate, null);
     assert.equal(lastUpdate["gpsTracking.lastLatitude"], 19.1);
     assert.equal(lastUpdate["gpsTracking.lastLongitude"], 72.9);
